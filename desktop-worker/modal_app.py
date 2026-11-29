@@ -162,6 +162,7 @@ LLAMA_CPP_PYTHON_VERSION = "0.3.37"
 ONNXRUNTIME_GPU_VERSION = "1.20.2"  # GPU build of onnxruntime (uv.lock only has the CPU package)
 GPU_IMAGE_PINS: tuple[str, ...] = (
     "faster-whisper==1.2.1",  # not in uv.lock (GPU-only)
+    "onnx-asr==0.12.0",  # not in uv.lock (GPU-only, Parakeet TDT 0.6B v3)
     "fastapi==0.163.1",
     "starlette==1.10.0",
     "uvicorn[standard]==0.54.0",
@@ -187,7 +188,7 @@ def _pin_map(pins: tuple[str, ...]) -> dict[str, str]:
 # when a later pip step upgrades numpy, or llama-cpp-python came from a stale wheel.
 _GPU_IMPORT_CHECK = (
     "import importlib.metadata as md; "
-    "import av, numpy, onnxruntime, llama_cpp, torch, torchaudio, faster_whisper; "
+    "import av, numpy, onnxruntime, llama_cpp, torch, torchaudio, faster_whisper, onnx_asr; "
     "from pywhispercpp.model import Model; "
     "providers = onnxruntime.get_available_providers(); "
     'assert "CUDAExecutionProvider" in providers, f"Missing CUDAExecutionProvider: {providers}"; '
@@ -249,6 +250,10 @@ _gpu_base_image = (
         f"LD_LIBRARY_PATH=/tmp/cuda-stubs:${{LD_LIBRARY_PATH:-}} python3 -c {shlex.quote(_GPU_IMPORT_CHECK)} && "
         "rm -rf /tmp/cuda-stubs",
     )
+    .env({
+        "HF_HOME": "/data/models/hf",
+        "HUSHCAST_ASR_ENGINE": "parakeet",
+    })
 )
 if _LOCAL_AD_TAGGER is not None:
     _gpu_base_image = _gpu_base_image.add_local_file(
@@ -406,14 +411,25 @@ class GpuWorker:
             except Exception:
                 logging.getLogger("hushcast_worker.modal").warning("Volume commit after model download failed", exc_info=True)
         os.environ.setdefault("HUSHCAST_FASTER_WHISPER_COMPUTE", "int8_float16")
-        _use_local_faster_whisper()
+        using_parakeet = os.environ.get("HUSHCAST_ASR_ENGINE", "").strip().lower() == "parakeet"
+        if not using_parakeet:
+            _use_local_faster_whisper()
         from hushcast_worker.pipeline import LocalMlBackend
         from hushcast_worker.storage import WorkerCache
 
         max_cache = int(os.environ.get("HUSHCAST_MAX_CACHE_BYTES", str(20 * 1024 * 1024 * 1024)))
         self.cache = WorkerCache(CACHE_DIR, max_cache_bytes=max_cache, backfill_meta=True)
         self.backend = LocalMlBackend(MODELS_DIR)
+        hf_dir = MODELS_DIR / "hf"
+        had_hf_cache = hf_dir.exists() and any(hf_dir.rglob("*.onnx"))
         self.backend.warmup()
+        if using_parakeet:
+            if not had_hf_cache and hf_dir.exists():
+                try:
+                    volume.commit()
+                except Exception:
+                    logging.getLogger("hushcast_worker.modal").warning("Volume commit after Parakeet download failed", exc_info=True)
+            _use_local_faster_whisper()
         gpu_name = "NVIDIA L4/A10G/T4"
         try:
             import torch
