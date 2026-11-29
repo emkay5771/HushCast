@@ -215,7 +215,7 @@ _gpu_base_image = (
     .apt_install("ffmpeg", "cmake", "build-essential", "git", "curl")
     .env({
         "GGML_CUDA": "1",
-        "CMAKE_ARGS": "-DGGML_CUDA=1 -DCMAKE_CUDA_ARCHITECTURES=75;89 -DCMAKE_POLICY_VERSION_MINIMUM=3.5",
+        "CMAKE_ARGS": "-DGGML_CUDA=1 -DCMAKE_CUDA_ARCHITECTURES=75;86;89 -DCMAKE_POLICY_VERSION_MINIMUM=3.5",
         "CMAKE_POLICY_VERSION_MINIMUM": "3.5",
         "TORCH_HOME": "/data/models/torch",
         "HUSHCAST_ASR_ENGINE": "faster-whisper",
@@ -386,7 +386,7 @@ def setup_models() -> None:
 
 @app.cls(
     image=gpu_image,
-    gpu=["L4", "T4"],
+    gpu=["L4", "A10G", "T4"],
     cpu=4.0,
     memory=16384,
     volumes={str(DATA_DIR): volume},
@@ -396,7 +396,7 @@ def setup_models() -> None:
     timeout=1800,
 )
 class GpuWorker:
-    """Dedicated L4/T4 GPU worker (matching sm_89/sm_75 CUDA builds) that warms up once per container."""
+    """Dedicated L4/A10G/T4 GPU worker (matching sm_89/sm_86/sm_75 CUDA builds) that warms up once per container."""
 
     @modal.enter()
     def enter(self) -> None:
