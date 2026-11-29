@@ -381,21 +381,19 @@ def setup_models() -> None:
 
 @app.cls(
     image=gpu_image,
-    gpu="L4",
+    gpu=["L4", "A10G", "T4"],
     cpu=4.0,
     memory=16384,
     volumes={str(DATA_DIR): volume},
     secrets=[modal.Secret.from_name("hushcast-token")],
-    enable_memory_snapshot=True,
-    experimental_options={"enable_gpu_snapshot": True},
     max_containers=2,
     scaledown_window=60,
     timeout=1800,
 )
 class GpuWorker:
-    """Dedicated L4/A10G GPU worker that warms up once per container (memory-snapshotted) and runs spawned jobs."""
+    """Dedicated L4/A10G/T4 GPU worker that warms up once per container and runs spawned jobs."""
 
-    @modal.enter(snap=True)
+    @modal.enter()
     def enter(self) -> None:
         logging.basicConfig(
             level=logging.INFO,
@@ -432,17 +430,6 @@ class GpuWorker:
             "gpuName": gpu_name,
         }
         self._publish_gpu_health()
-
-    @modal.enter(snap=False)
-    def on_restore(self) -> None:
-        """Runs after restoring from a memory snapshot: refreshes Volume view and publishes warm health."""
-        try:
-            volume.reload()
-        except Exception:
-            pass
-        if hasattr(self, "cache"):
-            self.cache.reload_index_if_changed()
-        self._publish_gpu_health(warm=True)
 
     @modal.exit()
     def exit(self) -> None:
