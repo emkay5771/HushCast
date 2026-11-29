@@ -1368,6 +1368,9 @@ class LocalMlBackend:
                     )
                     align_s = time.monotonic() - t_fa
                     if n_aligned > 0:
+                        for i in range(len(words) - 1):
+                            if words[i + 1].start > words[i].start and words[i].end > words[i + 1].start:
+                                words[i].end = words[i + 1].start
                         if sum(s.nWords for s in segments) == len(words):
                             pos = 0
                             for seg in segments:
