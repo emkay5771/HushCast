@@ -25,6 +25,7 @@ from .audio import (
     validate_fetch_url,
 )
 from .chapters import generate_chapters_and_summary, release_chat_llm
+from .diarizer import SPEAKER_MODEL_FILENAME, SpeakerEmbedder, diarize_segments
 from .fingerprint import (
     FingerprintStore,
     compute_fingerprint,
@@ -620,6 +621,8 @@ class LocalMlBackend:
         self._faster_whisper_pipeline = None
         self._parakeet = ParakeetTranscriber(models_dir=str(models_dir), accelerator=detect_accelerator())
         self._ort_session = None
+        self.speaker_model = models_dir / SPEAKER_MODEL_FILENAME
+        self._speaker_embedder: Optional[SpeakerEmbedder] = None
         self._forced_aligner = ForcedAligner(models_dir=str(models_dir / "torch"))
         self._rtf_by_model: dict[str, float] = {}
 
@@ -788,12 +791,35 @@ class LocalMlBackend:
             self._whisper_instance = (key_path, use_dtw, model)
         return model
 
+    def _get_speaker_embedder(self) -> Optional[SpeakerEmbedder]:
+        mode = os.environ.get("HUSHCAST_DIARIZER", "auto").strip().lower()
+        if mode == "legacy":
+            return None
+        if self._speaker_embedder is not None:
+            if mode == "neural" or self._speaker_embedder.using_cuda:
+                return self._speaker_embedder
+            return None
+        if not self.speaker_model.is_file():
+            return None
+        try:
+            device = os.environ.get("HUSHCAST_DIARIZER_DEVICE", "auto").strip() or "auto"
+            embedder = SpeakerEmbedder(self.speaker_model, device=device)
+            embedder._ensure_loaded()
+            self._speaker_embedder = embedder
+            if mode == "neural" or embedder.using_cuda:
+                return embedder
+            return None
+        except Exception:
+            logger.warning("Failed to load neural speaker embedder; using legacy diarizer", exc_info=True)
+            return None
+
     def warmup(self) -> None:
         """Pre-loads models at worker startup so the first job doesn't pay cold-load latency (V7)."""
         if not self.models_ready():
             return
         try:
             self._get_ort_session()
+            self._get_speaker_embedder()
             if self._should_use_parakeet("en"):
                 self._parakeet._ensure_loaded()
             elif self._should_use_faster_whisper():
@@ -1388,11 +1414,26 @@ class LocalMlBackend:
             if cancel_event is not None and cancel_event.is_set():
                 raise RuntimeError("Job cancelled")
 
-            # Overlap CPU-bound speaker diarization with GPU Qwen3 segment embedding:
-            # assign_speakers only mutates segment.speaker, which is first read in compute_segment_features.
             t_diar_submit = time.monotonic()
             if segments and len(pcm_16k) > 0:
-                if cpu_pool is not None:
+                speaker_embedder = self._get_speaker_embedder()
+                if speaker_embedder is not None:
+                    on_progress(JobState.TRANSCRIBING, 63, f"Identifying speakers across {len(segments)} segments")
+                    try:
+                        n_spk = diarize_segments(pcm_16k, segments, speaker_embedder)
+                        diarize_s = time.monotonic() - t_diar_submit
+                        logger.info(
+                            "Neural speaker diarization found %d speaker(s) across %d segments in %.2fs",
+                            n_spk,
+                            len(segments),
+                            diarize_s,
+                        )
+                    except Exception:
+                        logger.warning("Neural speaker diarization failed; falling back to MFCC K-means", exc_info=True)
+                        assign_speakers(pcm_16k, segments)
+                        diarize_s = time.monotonic() - t_diar_submit
+                elif cpu_pool is not None:
+                    # Overlap CPU-bound MFCC K-means diarization with GPU Qwen3 segment embedding.
                     diarize_future = cpu_pool.submit(assign_speakers, pcm_16k, segments)
                 else:
                     on_progress(JobState.TRANSCRIBING, 63, f"Identifying speakers across {len(segments)} segments")

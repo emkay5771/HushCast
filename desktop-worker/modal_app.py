@@ -116,6 +116,14 @@ MODEL_FILES: tuple[PinnedFile, ...] = (
         "20ef12963ab4924bef49ac4fc7f58ad5da2ee43b2c11bc8c853c9b90ecdbc680", 1262047414,
         required=False,
     ),
+    # Neural speaker diarization (WeSpeaker ResNet34-LM ONNX, 25.3 MB, CUDA-accelerated)
+    PinnedFile(
+        "wespeaker_en_voxceleb_resnet34_LM.onnx",
+        "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx",
+        "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012",
+        26530550,
+        required=False,
+    ),
 )
 AD_TAGGER_FILE = PinnedFile(
     "ad_tagger.onnx", _AD_TAGGER_URL,
