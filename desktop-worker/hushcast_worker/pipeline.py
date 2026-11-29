@@ -17,6 +17,7 @@ from .ad_tagger import (
     extract_audio_frames,
     split_sentences,
 )
+from .asr_parakeet import ParakeetTranscriber, is_parakeet_language
 from .audio import (
     assign_speakers,
     decode_audio_16k_mono,
@@ -617,6 +618,7 @@ class LocalMlBackend:
         self._embedding_llm = None
         self._whisper_instance: Optional[tuple[str, bool, object]] = None  # (path, use_dtw, model) (V24)
         self._faster_whisper_pipeline = None
+        self._parakeet = ParakeetTranscriber(models_dir=str(models_dir), accelerator=detect_accelerator())
         self._ort_session = None
         self._forced_aligner = ForcedAligner(models_dir=str(models_dir / "torch"))
         self._rtf_by_model: dict[str, float] = {}
@@ -689,7 +691,11 @@ class LocalMlBackend:
 
     def models_loaded(self) -> bool:
         return (
-            (self._whisper_instance is not None or self._faster_whisper_pipeline is not None)
+            (
+                self._whisper_instance is not None
+                or self._faster_whisper_pipeline is not None
+                or self._parakeet._model is not None
+            )
             and self._embedding_llm is not None
             and self._ort_session is not None
         )
@@ -707,6 +713,14 @@ class LocalMlBackend:
             rtf = duration_sec / elapsed_sec
             prev = self._rtf_by_model.get(self.whisper_model.name)
             self._rtf_by_model[self.whisper_model.name] = rtf if prev is None else (0.6 * prev + 0.4 * rtf)
+
+    def _should_use_parakeet(self, lang: str = "en") -> bool:
+        engine = os.environ.get("HUSHCAST_ASR_ENGINE", "").strip().lower()
+        if engine in ("whispercpp", "faster-whisper"):
+            return False
+        if engine not in ("parakeet", "auto"):
+            return False
+        return is_parakeet_language(lang) and self._parakeet.is_available()
 
     def _should_use_faster_whisper(self) -> bool:
         if detect_accelerator() != "cuda":
@@ -780,7 +794,9 @@ class LocalMlBackend:
             return
         try:
             self._get_ort_session()
-            if self._should_use_faster_whisper():
+            if self._should_use_parakeet("en"):
+                self._parakeet._ensure_loaded()
+            elif self._should_use_faster_whisper():
                 self._get_faster_whisper_pipeline()
             else:
                 use_dtw = not self._forced_aligner.is_available()
@@ -801,14 +817,15 @@ class LocalMlBackend:
             return self._embedding_llm
         from llama_cpp import Llama
 
+        ctx_sz = 4096 if (not self._low_mem and detect_accelerator() == "cuda") else 2048
         try:
             llm = Llama(
                 model_path=str(self.qwen_model),
                 embedding=True,
                 pooling_type=3,  # LLAMA_POOLING_TYPE_LAST
-                n_ctx=2048,
-                n_batch=2048,
-                n_ubatch=2048,
+                n_ctx=ctx_sz,
+                n_batch=ctx_sz,
+                n_ubatch=ctx_sz,
                 n_gpu_layers=-1,
                 verbose=False,
             )
@@ -818,7 +835,7 @@ class LocalMlBackend:
                     model_path=str(self.qwen_model),
                     embedding=True,
                     pooling_type=3,
-                    n_ctx=2048,
+                    n_ctx=ctx_sz,
                     n_gpu_layers=-1,
                     verbose=False,
                 )
@@ -826,7 +843,7 @@ class LocalMlBackend:
                 llm = Llama(
                     model_path=str(self.qwen_model),
                     embedding=True,
-                    n_ctx=2048,
+                    n_ctx=ctx_sz,
                     n_gpu_layers=-1,
                     verbose=False,
                 )
@@ -872,8 +889,14 @@ class LocalMlBackend:
         import numpy as np
 
         total_segs = len(texts)
-        emb_list: list[np.ndarray] = []
-        batch_size = 16
+        if total_segs == 0:
+            return np.zeros((0, 0), dtype=np.float32)
+
+        # Sort by character length so similar-length sentences share each llama_decode batch,
+        # minimizing padding overhead while restoring exact original segment order afterwards.
+        order = sorted(range(total_segs), key=lambda idx: len(texts[idx]))
+        emb_by_idx: list[Optional[np.ndarray]] = [None] * total_segs
+        batch_size = 32 if (not self._low_mem and detect_accelerator() == "cuda") else 16
         last_emit = 0.0
         n_batches = 0
         n_fallbacks = 0
@@ -883,7 +906,8 @@ class LocalMlBackend:
             for b_start in range(0, total_segs, batch_size):
                 if cancel_event is not None and cancel_event.is_set():
                     raise RuntimeError("Job cancelled")
-                batch = texts[b_start : b_start + batch_size]
+                batch_indices = order[b_start : b_start + batch_size]
+                batch = [texts[i] for i in batch_indices]
                 n_batches += 1
                 with self._model_lock:
                     llm = self._get_embedding_llm()
@@ -911,11 +935,11 @@ class LocalMlBackend:
                                 v = v.reshape(-1, v.shape[-1])[-1]
                             batch_vecs.append(v)
 
-                for vec in batch_vecs:
+                for orig_idx, vec in zip(batch_indices, batch_vecs):
                     norm = float(np.linalg.norm(vec))
                     if norm > 1e-12:
                         vec = vec / norm
-                    emb_list.append(vec.astype(np.float32))
+                    emb_by_idx[orig_idx] = vec.astype(np.float32)
 
                 if on_progress is not None:
                     done = min(total_segs, b_start + len(batch))
@@ -944,7 +968,7 @@ class LocalMlBackend:
                 if llm_to_free is not None:
                     _close_llm(llm_to_free)
 
-        return np.stack(emb_list, axis=0)
+        return np.stack([v for v in emb_by_idx if v is not None], axis=0)
 
     def _release_chat_model_if_low_mem(self) -> None:
         """V18: on a low-memory machine the chat model (~1-2 GB) is loaded per job, not kept."""
@@ -1145,226 +1169,232 @@ class LocalMlBackend:
         if cancel_event is not None and cancel_event.is_set():
             raise RuntimeError("Job cancelled")
 
-        # V22: Fetch feed transcript from URL if raw not provided
-        tx_raw = feed_transcript_raw
-        tx_mime = feed_transcript_mime
-        if (not tx_raw or not tx_raw.strip()) and feed_transcript_url:
-            tx_raw = _fetch_feed_url_text(feed_transcript_url)
-            if not tx_mime and feed_transcript_url:
-                low_u = feed_transcript_url.lower()
-                if ".vtt" in low_u:
-                    tx_mime = "text/vtt"
-                elif ".srt" in low_u:
-                    tx_mime = "application/x-subrip"
-                elif ".json" in low_u:
-                    tx_mime = "application/json"
+        # Overlap CPU-bound 24 kHz frame extraction & 16 kHz fingerprinting with ASR, alignment,
+        # and embedding (including when feed transcripts are used or MMS_FA is unavailable).
+        frames_future = None
+        fp_future = None
+        diarize_future = None
+        cpu_pool = None
+        if len(pcm_24k_mid) > 0 or len(pcm_16k) > 0:
+            from concurrent.futures import ThreadPoolExecutor
 
-        parsed_feed = _parse_feed_transcript(tx_raw, tx_mime)
-        use_feed_transcript = False
-        words: list[WordDto] = []
-        segments: list[SegmentDto] = []
-
-        if parsed_feed is not None:
-            f_words, f_segments, needs_align = parsed_feed
-            if not needs_align:
-                # Word-level publisher JSON: trust its timings only if spot checks against the
-                # audio agree (dynamic ad insertion shifts the audio against the transcript).
-                if self._publisher_timings_ok(f_words, pcm_16k, duration_sec, lang, on_progress, cancel_event):
-                    words, segments = f_words, f_segments
-                    use_feed_transcript = True
-                    on_progress(
-                        JobState.TRANSCRIBING,
-                        60,
-                        f"Using feed transcript ({len(segments)} segments / {len(words)} words)",
-                    )
-            elif self._forced_aligner.is_available() and len(pcm_16k) > 0:
-                on_progress(
-                    JobState.TRANSCRIBING,
-                    45,
-                    f"Aligning feed transcript ({len(f_words)} words)",
+            cpu_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="hc-cpu")
+            if len(pcm_24k_mid) > 0:
+                frames_future = cpu_pool.submit(
+                    extract_audio_frames, pcm_24k_mid, sr=24000, side_pcm=pcm_24k_side
                 )
-                n_alignable = count_alignable_words(f_words)
-                n_aligned = self._forced_aligner.align_words(
-                    pcm_16k, f_segments, f_words, cancel_event=cancel_event
+            if fingerprint_store is not None and len(pcm_16k) > 0:
+                podcast_key = normalize_podcast_key(podcast_origin, podcast_title)
+                fp_future = cpu_pool.submit(
+                    compute_fingerprint,
+                    pcm_16k,
+                    file_sha256=file_sha256,
+                    podcast_key=podcast_key,
+                    episode_id=episode_id,
                 )
-                if cancel_event is not None and cancel_event.is_set():
-                    raise RuntimeError("Job cancelled")
-                if feed_alignment_accepted(n_aligned, n_alignable, len(f_words)):
-                    words, segments = f_words, f_segments
-                    use_feed_transcript = True
-                    logger.info(
-                        "Feed transcript accepted: %d/%d alignable words (%d total) aligned at score >= %.2f",
-                        n_aligned,
-                        n_alignable,
-                        len(f_words),
-                        MIN_WORD_SCORE,
-                    )
-                    on_progress(
-                        JobState.TRANSCRIBING,
-                        60,
-                        f"Aligned feed transcript ({n_aligned}/{len(f_words)} words)",
-                    )
-                else:
-                    logger.info(
-                        "Feed transcript aligned only %d/%d alignable words (%d total) at score >= %.2f "
-                        "(need %.0f%%); falling back to Whisper",
-                        n_aligned,
-                        n_alignable,
-                        len(f_words),
-                        MIN_WORD_SCORE,
-                        FEED_ALIGN_MIN_FRACTION * 100,
-                    )
-
-        if not use_feed_transcript:
-            on_progress(
-                JobState.TRANSCRIBING,
-                30,
-                f"Transcribing {int(duration_sec // 60)}m{int(duration_sec % 60):02d}s audio ({self.whisper_model.name}, {time.monotonic() - t_dec:.1f}s decode)",
-            )
-            t_tr = time.monotonic()
-            tr_done = threading.Event()
-            est_sec = max(4.0, float(self.estimate_eta_sec(duration_sec) or (duration_sec / 12.0)))
-            tr_progress = _TranscribeProgress(
-                on_progress,
-                duration_sec=duration_sec,
-                est_sec=est_sec,
-                model_name=self.whisper_model.name,
-            )
-
-            def _whisper_heartbeat() -> None:
-                # Elapsed-time estimate until whisper.cpp's segment callback takes over.
-                while not tr_done.wait(0.5):
-                    if cancel_event is not None and cancel_event.is_set():
-                        return
-                    try:
-                        if not tr_progress.tick():
-                            return
-                    except Exception:
-                        return
-
-            hb = threading.Thread(target=_whisper_heartbeat, daemon=True)
-            hb.start()
-            try:
-                if self._should_use_faster_whisper():
-                    fw_pipe = self._get_faster_whisper_pipeline()
-                    words, segments = _transcribe_faster_whisper(
-                        fw_pipe,
-                        pcm_16k,
-                        lang=lang,
-                        duration_sec=duration_sec,
-                        initial_prompt=build_initial_prompt(podcast_title, episode_title, lang),
-                        cancel_event=cancel_event,
-                    )
-                else:
-                    use_dtw = not self._forced_aligner.is_available()
-                    whisper = self._get_whisper_cpp(use_dtw=use_dtw)
-
-                    def _on_new_segment(seg) -> None:
-                        if cancel_event is not None and cancel_event.is_set():
-                            return
-                        t_end_sec = getattr(seg, "t1", 0) / 100.0 if hasattr(seg, "t1") else 0.0
-                        tr_progress.segment(t_end_sec)
-
-                    def _abort_cb() -> bool:
-                        return bool(cancel_event is not None and cancel_event.is_set())
-
-                    transcribe_kwargs: dict[str, object] = {
-                        "token_timestamps": True,
-                        "language": lang,
-                        "temperature_inc": 0.0,
-                        "new_segment_callback": _on_new_segment,
-                        "abort_callback": _abort_cb,
-                    }
-                    try:
-                        raw_segments = whisper.transcribe(pcm_16k, **transcribe_kwargs)
-                    except TypeError:
-                        # Fallback if pywhispercpp version doesn't accept all kwargs
-                        fallback_kwargs: dict[str, object] = {"token_timestamps": True}
-                        if not self.whisper_model.name.endswith(".en.bin"):
-                            fallback_kwargs["language"] = lang
-                        raw_segments = whisper.transcribe(pcm_16k, **fallback_kwargs)
-                    if cancel_event is not None and cancel_event.is_set():
-                        raise RuntimeError("Job cancelled")
-                    words, segments = _extract_whisper_words_and_segments(whisper, raw_segments)
-            finally:
-                tr_done.set()
-                hb.join(timeout=1.0)
-
-            tr_sec = max(0.01, time.monotonic() - t_tr)
-            asr_s = tr_sec
-            self._record_rtf(duration_sec, tr_sec)
-            rt_speed = duration_sec / tr_sec if duration_sec > 0 else 0.0
-            on_progress(
-                JobState.TRANSCRIBING,
-                60,
-                f"Transcribed {len(segments)} segments / {len(words)} words in {tr_sec:.1f}s ({rt_speed:.1f}x realtime)",
-            )
-
-            if words and segments and len(pcm_16k) > 0 and self._forced_aligner.is_available():
-                on_progress(JobState.TRANSCRIBING, 61, f"Refining word timing ({len(words)} words)")
-                # Overlap CPU-bound 24 kHz frame extraction & 16 kHz fingerprinting with GPU alignment/embedding.
-                frames_future = None
-                fp_future = None
-                cpu_pool = None
-                if len(pcm_24k_mid) > 0 or (fingerprint_store is not None and len(pcm_16k) > 0):
-                    from concurrent.futures import ThreadPoolExecutor
-
-                    cpu_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="hc-cpu")
-                    if len(pcm_24k_mid) > 0:
-                        frames_future = cpu_pool.submit(
-                            extract_audio_frames, pcm_24k_mid, sr=24000, side_pcm=pcm_24k_side
-                        )
-                    if fingerprint_store is not None and len(pcm_16k) > 0:
-                        podcast_key = normalize_podcast_key(podcast_origin, podcast_title)
-                        fp_future = cpu_pool.submit(
-                            compute_fingerprint,
-                            pcm_16k,
-                            file_sha256=file_sha256,
-                            podcast_key=podcast_key,
-                            episode_id=episode_id,
-                        )
-
-                t_fa = time.monotonic()
-                n_aligned = self._forced_aligner.align_words(
-                    pcm_16k, segments, words, cancel_event=cancel_event
-                )
-                align_s = time.monotonic() - t_fa
-                if n_aligned > 0:
-                    if sum(s.nWords for s in segments) == len(words):
-                        pos = 0
-                        for seg in segments:
-                            if seg.nWords > 0:
-                                seg_words = words[pos : pos + seg.nWords]
-                                seg.start = seg_words[0].start
-                                seg.end = seg_words[-1].end
-                                pos += seg.nWords
-                    on_progress(
-                        JobState.TRANSCRIBING,
-                        62,
-                        f"Aligned {n_aligned}/{len(words)} words in {time.monotonic() - t_fa:.1f}s",
-                    )
-            else:
-                frames_future = None
-                fp_future = None
-                cpu_pool = None
-        else:
-            frames_future = None
-            fp_future = None
-            cpu_pool = None
-
-        if cancel_event is not None and cancel_event.is_set():
-            if cpu_pool is not None:
-                cpu_pool.shutdown(wait=False, cancel_futures=True)
-            raise RuntimeError("Job cancelled")
 
         try:
+            # V22: Fetch feed transcript from URL if raw not provided
+            tx_raw = feed_transcript_raw
+            tx_mime = feed_transcript_mime
+            if (not tx_raw or not tx_raw.strip()) and feed_transcript_url:
+                tx_raw = _fetch_feed_url_text(feed_transcript_url)
+                if not tx_mime and feed_transcript_url:
+                    low_u = feed_transcript_url.lower()
+                    if ".vtt" in low_u:
+                        tx_mime = "text/vtt"
+                    elif ".srt" in low_u:
+                        tx_mime = "application/x-subrip"
+                    elif ".json" in low_u:
+                        tx_mime = "application/json"
+
+            parsed_feed = _parse_feed_transcript(tx_raw, tx_mime)
+            use_feed_transcript = False
+            words: list[WordDto] = []
+            segments: list[SegmentDto] = []
+
+            if parsed_feed is not None:
+                f_words, f_segments, needs_align = parsed_feed
+                if not needs_align:
+                    # Word-level publisher JSON: trust its timings only if spot checks against the
+                    # audio agree (dynamic ad insertion shifts the audio against the transcript).
+                    if self._publisher_timings_ok(f_words, pcm_16k, duration_sec, lang, on_progress, cancel_event):
+                        words, segments = f_words, f_segments
+                        use_feed_transcript = True
+                        on_progress(
+                            JobState.TRANSCRIBING,
+                            60,
+                            f"Using feed transcript ({len(segments)} segments / {len(words)} words)",
+                        )
+                elif self._forced_aligner.is_available() and len(pcm_16k) > 0:
+                    on_progress(
+                        JobState.TRANSCRIBING,
+                        45,
+                        f"Aligning feed transcript ({len(f_words)} words)",
+                    )
+                    n_alignable = count_alignable_words(f_words)
+                    n_aligned = self._forced_aligner.align_words(
+                        pcm_16k, f_segments, f_words, cancel_event=cancel_event
+                    )
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise RuntimeError("Job cancelled")
+                    if feed_alignment_accepted(n_aligned, n_alignable, len(f_words)):
+                        words, segments = f_words, f_segments
+                        use_feed_transcript = True
+                        logger.info(
+                            "Feed transcript accepted: %d/%d alignable words (%d total) aligned at score >= %.2f",
+                            n_aligned,
+                            n_alignable,
+                            len(f_words),
+                            MIN_WORD_SCORE,
+                        )
+                        on_progress(
+                            JobState.TRANSCRIBING,
+                            60,
+                            f"Aligned feed transcript ({n_aligned}/{len(f_words)} words)",
+                        )
+                    else:
+                        logger.info(
+                            "Feed transcript aligned only %d/%d alignable words (%d total) at score >= %.2f "
+                            "(need %.0f%%); falling back to Whisper",
+                            n_aligned,
+                            n_alignable,
+                            len(f_words),
+                            MIN_WORD_SCORE,
+                            FEED_ALIGN_MIN_FRACTION * 100,
+                        )
+
+            if not use_feed_transcript:
+                use_parakeet = self._should_use_parakeet(lang)
+                asr_label = self._parakeet.model_name if use_parakeet else self.whisper_model.name
+                on_progress(
+                    JobState.TRANSCRIBING,
+                    30,
+                    f"Transcribing {int(duration_sec // 60)}m{int(duration_sec % 60):02d}s audio ({asr_label}, {time.monotonic() - t_dec:.1f}s decode)",
+                )
+                t_tr = time.monotonic()
+                tr_done = threading.Event()
+                est_sec = max(4.0, float(self.estimate_eta_sec(duration_sec) or (duration_sec / 12.0)))
+                tr_progress = _TranscribeProgress(
+                    on_progress,
+                    duration_sec=duration_sec,
+                    est_sec=est_sec,
+                    model_name=asr_label,
+                )
+
+                def _whisper_heartbeat() -> None:
+                    # Elapsed-time estimate until whisper.cpp's segment callback takes over.
+                    while not tr_done.wait(0.5):
+                        if cancel_event is not None and cancel_event.is_set():
+                            return
+                        try:
+                            if not tr_progress.tick():
+                                return
+                        except Exception:
+                            return
+
+                hb = threading.Thread(target=_whisper_heartbeat, daemon=True)
+                hb.start()
+                try:
+                    if use_parakeet:
+                        def _on_pk_chunk(frac: float) -> None:
+                            tr_progress.segment(frac * duration_sec)
+
+                        words, segments = self._parakeet.transcribe(
+                            pcm_16k,
+                            cancel_event=cancel_event,
+                            on_chunk_progress=_on_pk_chunk,
+                        )
+                    elif self._should_use_faster_whisper():
+                        fw_pipe = self._get_faster_whisper_pipeline()
+                        words, segments = _transcribe_faster_whisper(
+                            fw_pipe,
+                            pcm_16k,
+                            lang=lang,
+                            duration_sec=duration_sec,
+                            initial_prompt=build_initial_prompt(podcast_title, episode_title, lang),
+                            cancel_event=cancel_event,
+                        )
+                    else:
+                        use_dtw = not self._forced_aligner.is_available()
+                        whisper = self._get_whisper_cpp(use_dtw=use_dtw)
+
+                        def _on_new_segment(seg) -> None:
+                            if cancel_event is not None and cancel_event.is_set():
+                                return
+                            t_end_sec = getattr(seg, "t1", 0) / 100.0 if hasattr(seg, "t1") else 0.0
+                            tr_progress.segment(t_end_sec)
+
+                        def _abort_cb() -> bool:
+                            return bool(cancel_event is not None and cancel_event.is_set())
+
+                        transcribe_kwargs: dict[str, object] = {
+                            "token_timestamps": True,
+                            "language": lang,
+                            "temperature_inc": 0.0,
+                            "new_segment_callback": _on_new_segment,
+                            "abort_callback": _abort_cb,
+                        }
+                        try:
+                            raw_segments = whisper.transcribe(pcm_16k, **transcribe_kwargs)
+                        except TypeError:
+                            # Fallback if pywhispercpp version doesn't accept all kwargs
+                            fallback_kwargs: dict[str, object] = {"token_timestamps": True}
+                            if not self.whisper_model.name.endswith(".en.bin"):
+                                fallback_kwargs["language"] = lang
+                            raw_segments = whisper.transcribe(pcm_16k, **fallback_kwargs)
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise RuntimeError("Job cancelled")
+                        words, segments = _extract_whisper_words_and_segments(whisper, raw_segments)
+                finally:
+                    tr_done.set()
+                    hb.join(timeout=1.0)
+
+                tr_sec = max(0.01, time.monotonic() - t_tr)
+                asr_s = tr_sec
+                self._record_rtf(duration_sec, tr_sec)
+                rt_speed = duration_sec / tr_sec if duration_sec > 0 else 0.0
+                on_progress(
+                    JobState.TRANSCRIBING,
+                    60,
+                    f"Transcribed {len(segments)} segments / {len(words)} words in {tr_sec:.1f}s ({rt_speed:.1f}x realtime)",
+                )
+
+                if words and segments and len(pcm_16k) > 0 and self._forced_aligner.is_available():
+                    on_progress(JobState.TRANSCRIBING, 61, f"Refining word timing ({len(words)} words)")
+                    t_fa = time.monotonic()
+                    n_aligned = self._forced_aligner.align_words(
+                        pcm_16k, segments, words, cancel_event=cancel_event
+                    )
+                    align_s = time.monotonic() - t_fa
+                    if n_aligned > 0:
+                        if sum(s.nWords for s in segments) == len(words):
+                            pos = 0
+                            for seg in segments:
+                                if seg.nWords > 0:
+                                    seg_words = words[pos : pos + seg.nWords]
+                                    seg.start = seg_words[0].start
+                                    seg.end = seg_words[-1].end
+                                    pos += seg.nWords
+                        on_progress(
+                            JobState.TRANSCRIBING,
+                            62,
+                            f"Aligned {n_aligned}/{len(words)} words in {time.monotonic() - t_fa:.1f}s",
+                        )
+
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Job cancelled")
+
+            # Overlap CPU-bound speaker diarization with GPU Qwen3 segment embedding:
+            # assign_speakers only mutates segment.speaker, which is first read in compute_segment_features.
+            t_diar_submit = time.monotonic()
             if segments and len(pcm_16k) > 0:
-                on_progress(JobState.TRANSCRIBING, 63, f"Identifying speakers across {len(segments)} segments")
-                t_diar = time.monotonic()
-                assign_speakers(pcm_16k, segments)
-                diarize_s = time.monotonic() - t_diar
-                n_speakers = len({s.speaker for s in segments if s.speaker is not None})
-                on_progress(JobState.TRANSCRIBING, 65, f"Detected {max(1, n_speakers)} speaker(s)")
+                if cpu_pool is not None:
+                    diarize_future = cpu_pool.submit(assign_speakers, pcm_16k, segments)
+                else:
+                    on_progress(JobState.TRANSCRIBING, 63, f"Identifying speakers across {len(segments)} segments")
+                    assign_speakers(pcm_16k, segments)
+                    diarize_s = time.monotonic() - t_diar_submit
 
             on_progress(JobState.EMBEDDING, 66, f"Loading embedding model ({self.qwen_model.name})")
             texts = [s.text for s in segments]
@@ -1378,6 +1408,12 @@ class LocalMlBackend:
                 emb_2d = self._embed_segments(texts, on_progress=on_progress, cancel_event=cancel_event)
                 embed_s = time.monotonic() - t_emb
                 emb = emb_2d[None, :, :]
+
+                if diarize_future is not None:
+                    t_diar_wait = time.monotonic()
+                    diarize_future.result()
+                    diarize_s = time.monotonic() - t_diar_wait
+                    diarize_future = None
 
                 on_progress(
                     JobState.TAGGING,
@@ -1425,6 +1461,9 @@ class LocalMlBackend:
                     except Exception:
                         logger.warning("Cross-episode fingerprinting failed for %s", episode_id, exc_info=True)
                     fp_s = time.monotonic() - t_fp
+            elif diarize_future is not None:
+                diarize_future.result()
+                diarize_future = None
         finally:
             if cpu_pool is not None:
                 cpu_pool.shutdown(wait=False, cancel_futures=True)
@@ -1696,6 +1735,23 @@ def _make_fw_window_decoder(fw_model, pcm_16k, lang: str, sr: int = 16000):
     return _decode
 
 
+def _faster_whisper_batch_size() -> int:
+    env = os.environ.get("HUSHCAST_FASTER_WHISPER_BATCH", "").strip()
+    if env.isdigit() and int(env) >= 1:
+        return int(env)
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            total_gb = torch.cuda.get_device_properties(0).total_memory / (1024**3)
+            if total_gb >= 20.0:
+                return 16
+            return 12
+    except Exception:
+        pass
+    return 8
+
+
 def _transcribe_faster_whisper(
     fw_pipe,
     pcm_16k,
@@ -1712,7 +1768,7 @@ def _transcribe_faster_whisper(
     """
     fw_segs, _ = fw_pipe.transcribe(
         pcm_16k,
-        batch_size=8,
+        batch_size=_faster_whisper_batch_size(),
         language=lang,
         temperature=0.0,
         condition_on_previous_text=False,

@@ -56,6 +56,7 @@ Java_app_hushcast_automute_nativebridge_LlamaJni_load(JNIEnv * env, jclass, jstr
     cp.n_ubatch = 512;
     cp.n_seq_max = 32;
     cp.kv_unified = true;
+    cp.flash_attn_type = LLAMA_FLASH_ATTN_TYPE_ENABLED;
     cp.n_threads = std::max(1, (int) threads);
     cp.n_threads_batch = cp.n_threads;
     llama_context * ctx = llama_init_from_model(model, cp);

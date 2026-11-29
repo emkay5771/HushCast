@@ -25,8 +25,11 @@ class Embedder(
         check(handle != 0L) { "Embedder closed" }
         if (texts.isEmpty()) return FloatArray(0)
         val out = FloatArray(texts.size * dim)
+        // Sort by length so similar-length sentences share each llama_decode batch,
+        // reducing attention/padding waste while scattering results back to original order.
+        val order = texts.indices.sortedBy { texts[it].length }
         var i = 0
-        while (i < texts.size) {
+        while (i < order.size) {
             if (shouldCancel()) {
                 throw java.util.concurrent.CancellationException("Embedding cancelled")
             }
@@ -36,12 +39,19 @@ class Embedder(
                     currentThreads = t
                 }
             }
-            val chunk = texts.subList(i, min(i + 64, texts.size))
-            val v = LlamaJni.embed(handle, Array(chunk.size) { input(chunk[it]).toByteArray(Charsets.UTF_8) })
-            System.arraycopy(v, 0, out, i * dim, v.size)
-            i += chunk.size
+            val end = min(i + 64, order.size)
+            val batchSize = end - i
+            val v = LlamaJni.embed(
+                handle,
+                Array(batchSize) { k -> input(texts[order[i + k]]).toByteArray(Charsets.UTF_8) }
+            )
+            for (k in 0 until batchSize) {
+                val origIdx = order[i + k]
+                System.arraycopy(v, k * dim, out, origIdx * dim, dim)
+            }
+            i = end
             if (onProgress != null) {
-                onProgress(i.toFloat() / texts.size.toFloat())
+                onProgress(i.toFloat() / order.size.toFloat())
             }
         }
         return out

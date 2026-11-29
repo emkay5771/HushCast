@@ -35,12 +35,21 @@ def _get_chat_llm(chat_model_path: Path):
         ):
             return _CACHED_CHAT_LLM[2]
         try:
-            llm = Llama(
-                model_path=key_path,
-                n_ctx=8192,
-                n_gpu_layers=-1,
-                verbose=False,
-            )
+            try:
+                llm = Llama(
+                    model_path=key_path,
+                    n_ctx=4096,
+                    n_gpu_layers=-1,
+                    flash_attn=True,
+                    verbose=False,
+                )
+            except TypeError:
+                llm = Llama(
+                    model_path=key_path,
+                    n_ctx=4096,
+                    n_gpu_layers=-1,
+                    verbose=False,
+                )
         except Exception:
             logger.warning("Chat LLM GPU init failed; retrying with CPU layers", exc_info=True)
             llm = Llama(
@@ -175,6 +184,37 @@ def _name_chapter_from_tfidf(
 def extract_embedded_chapters(audio_path: Optional[Path]) -> list[DesktopChapterDto]:
     if audio_path is None or not audio_path.exists():
         return []
+    # Fast in-process path via PyAV (avoids spawning ffprobe subprocess per episode).
+    try:
+        import av
+
+        container = av.open(str(audio_path))
+        try:
+            raw_av_chapters = getattr(container, "chapters", None) or []
+            if raw_av_chapters:
+                out: list[DesktopChapterDto] = []
+                for idx, ch in enumerate(raw_av_chapters):
+                    tb = getattr(ch, "time_base", None)
+                    start_raw = getattr(ch, "start", 0) or 0
+                    start_sec = float(start_raw * tb) if tb is not None else float(start_raw) / 1000.0
+                    meta = getattr(ch, "metadata", None) or {}
+                    title = str(meta.get("title") or meta.get("TITLE") or f"Chapter {idx + 1}").strip()[:80]
+                    if not title:
+                        title = f"Chapter {idx + 1}"
+                    out.append(
+                        DesktopChapterDto(
+                            startMs=max(0, int(round(start_sec * 1000.0))),
+                            title=title,
+                            source="podcast",
+                        )
+                    )
+                return out
+            return []
+        finally:
+            container.close()
+    except Exception:
+        pass
+
     ffprobe = shutil.which("ffprobe")
     if not ffprobe:
         return []
@@ -190,7 +230,7 @@ def extract_embedded_chapters(audio_path: Optional[Path]) -> list[DesktopChapter
             return []
         data = json.loads(proc.stdout)
         raw_chapters = data.get("chapters") or []
-        out: list[DesktopChapterDto] = []
+        out = []
         for idx, ch in enumerate(raw_chapters):
             start_sec = float(ch.get("start_time", 0.0) or 0.0)
             tags = ch.get("tags") or {}

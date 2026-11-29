@@ -347,8 +347,11 @@ def _use_local_faster_whisper() -> bool:
 
 def _asr_model_label() -> str:
     """The speech model the GPU worker actually runs, for /v1/health."""
-    if os.environ.get("HUSHCAST_ASR_ENGINE", "faster-whisper").strip().lower() == "whispercpp":
+    engine = os.environ.get("HUSHCAST_ASR_ENGINE", "faster-whisper").strip().lower()
+    if engine == "whispercpp":
         return Path(WHISPER_URL).name
+    if engine == "parakeet":
+        return f"parakeet {os.environ.get('HUSHCAST_PARAKEET_MODEL', 'nemo-parakeet-tdt-0.6b-v3').strip()}"
     override = os.environ.get("HUSHCAST_FASTER_WHISPER_MODEL", "").strip()
     if override and override not in (str(_faster_whisper_snapshot_dir()), FASTER_WHISPER_MODEL_ID):
         return f"faster-whisper {Path(override).name or override}"
@@ -378,19 +381,21 @@ def setup_models() -> None:
 
 @app.cls(
     image=gpu_image,
-    gpu=["L4", "T4"],
+    gpu="L4",
     cpu=4.0,
     memory=16384,
     volumes={str(DATA_DIR): volume},
     secrets=[modal.Secret.from_name("hushcast-token")],
+    enable_memory_snapshot=True,
+    experimental_options={"enable_gpu_snapshot": True},
     max_containers=2,
     scaledown_window=60,
     timeout=1800,
 )
 class GpuWorker:
-    """Dedicated L4 GPU worker that warms up once per container and runs spawned jobs."""
+    """Dedicated L4/A10G GPU worker that warms up once per container (memory-snapshotted) and runs spawned jobs."""
 
-    @modal.enter()
+    @modal.enter(snap=True)
     def enter(self) -> None:
         logging.basicConfig(
             level=logging.INFO,
@@ -411,7 +416,7 @@ class GpuWorker:
         self.cache = WorkerCache(CACHE_DIR, max_cache_bytes=max_cache, backfill_meta=True)
         self.backend = LocalMlBackend(MODELS_DIR)
         self.backend.warmup()
-        gpu_name = "NVIDIA L4/T4"
+        gpu_name = "NVIDIA L4/A10G/T4"
         try:
             import torch
 
@@ -427,6 +432,17 @@ class GpuWorker:
             "gpuName": gpu_name,
         }
         self._publish_gpu_health()
+
+    @modal.enter(snap=False)
+    def on_restore(self) -> None:
+        """Runs after restoring from a memory snapshot: refreshes Volume view and publishes warm health."""
+        try:
+            volume.reload()
+        except Exception:
+            pass
+        if hasattr(self, "cache"):
+            self.cache.reload_index_if_changed()
+        self._publish_gpu_health(warm=True)
 
     @modal.exit()
     def exit(self) -> None:
@@ -455,7 +471,13 @@ class GpuWorker:
         return self.backend.embed_query(text)
 
     @modal.method()
-    def run_job(self, job_id: str, req_dict: dict[str, Any]) -> None:
+    def run_job(
+        self,
+        job_id: str,
+        req_dict: dict[str, Any],
+        staged_sha256: Optional[str] = None,
+        staged_content_type: Optional[str] = None,
+    ) -> None:
         import asyncio
         from hushcast_worker.audio import download_audio_streaming_sha256
         from hushcast_worker.models import DesktopJobRequest, JobStage, JobState, PIPELINE_VERSION
@@ -635,46 +657,62 @@ class GpuWorker:
                 )
                 return
 
-            _update_state(
-                force=True,
-                state=JobState.DOWNLOADING.value,
-                progressPercent=5,
-                stageLabel="Downloading episode audio",
-                stage=JobStage.DOWNLOADING.value,
-                stageProgress=5,
-            )
-            tmp_path = self.cache.root_dir / f"dl_{job_id}_{uuid.uuid4().hex[:8]}.part"
-
-            def _dl_cb(rec: int, tot: int) -> None:
-                # 3c: runs on the download's event loop, so it only touches memory. The
-                # heartbeat thread writes progress to the Dict.
-                if cancel_event.is_set():
-                    raise RuntimeError("Job cancelled")
-                if tot > 0:
-                    pct = 5 + int(15 * min(1.0, rec / tot))
-                    with state_lock:
-                        state_cache.update(
-                            state=JobState.DOWNLOADING.value,
-                            progressPercent=pct,
-                            stageLabel=f"Downloading audio ({rec // (1024 * 1024)} MB)",
-                            stage=JobStage.DOWNLOADING.value,
-                            stageProgress=pct,
-                        )
-
             t_dl_start = time.monotonic()
-            sha256, content_type = asyncio.run(
-                download_audio_streaming_sha256(req.audioUrl, tmp_path, on_bytes=_dl_cb, allow_lan_feeds=False)
-            )
-            audio_path = self.cache.stage_audio(
-                sha256=sha256,
-                audio_tmp_path=tmp_path,
-                content_type=content_type,
-                audio_url=req.audioUrl,
-                title=req.title,
-                episode_id=req.episodeId,
-            )
-            # V5: Commit staged audio immediately so early Range pulls can succeed before ML finishes
-            volume.commit()
+            sha256: Optional[str] = None
+            content_type = staged_content_type or "audio/mpeg"
+            audio_path: Optional[Path] = None
+            if staged_sha256:
+                try:
+                    volume.reload()
+                except Exception:
+                    log.debug("Best-effort volume.reload() skipped for staged audio", exc_info=True)
+                self.cache.reload_index_if_changed()
+                cand_path = self.cache.audio_path(staged_sha256)
+                if cand_path.exists():
+                    sha256 = staged_sha256
+                    audio_path = cand_path
+                    content_type = staged_content_type or self.cache.get_content_type(staged_sha256)
+
+            if sha256 is None or audio_path is None:
+                _update_state(
+                    force=True,
+                    state=JobState.DOWNLOADING.value,
+                    progressPercent=5,
+                    stageLabel="Downloading episode audio",
+                    stage=JobStage.DOWNLOADING.value,
+                    stageProgress=5,
+                )
+                tmp_path = self.cache.root_dir / f"dl_{job_id}_{uuid.uuid4().hex[:8]}.part"
+
+                def _dl_cb(rec: int, tot: int) -> None:
+                    # 3c: runs on the download's event loop, so it only touches memory. The
+                    # heartbeat thread writes progress to the Dict.
+                    if cancel_event.is_set():
+                        raise RuntimeError("Job cancelled")
+                    if tot > 0:
+                        pct = 5 + int(15 * min(1.0, rec / tot))
+                        with state_lock:
+                            state_cache.update(
+                                state=JobState.DOWNLOADING.value,
+                                progressPercent=pct,
+                                stageLabel=f"Downloading audio ({rec // (1024 * 1024)} MB)",
+                                stage=JobStage.DOWNLOADING.value,
+                                stageProgress=pct,
+                            )
+
+                sha256, content_type = asyncio.run(
+                    download_audio_streaming_sha256(req.audioUrl, tmp_path, on_bytes=_dl_cb, allow_lan_feeds=False)
+                )
+                audio_path = self.cache.stage_audio(
+                    sha256=sha256,
+                    audio_tmp_path=tmp_path,
+                    content_type=content_type,
+                    audio_url=req.audioUrl,
+                    title=req.title,
+                    episode_id=req.episodeId,
+                )
+                # V5: Commit staged audio immediately so early Range pulls can succeed before ML finishes
+                volume.commit()
             download_s = time.monotonic() - t_dl_start
             _update_state(force=True, fileSha256=sha256)
 

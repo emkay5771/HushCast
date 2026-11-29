@@ -15,19 +15,35 @@ internal class WhisperCallbacks(
     fun shouldAbort(): Boolean = abortFn()
 }
 
-private fun hasArmDotProd(): Boolean = try {
+private fun readArmCpuFeatures(): Set<String> = try {
     java.io.File("/proc/cpuinfo").takeIf { it.canRead() }?.useLines { lines ->
-        lines.any { line ->
-            line.startsWith("Features", ignoreCase = true) &&
-                line.contains("asimddp", ignoreCase = true)
-        }
-    } == true
+        lines.firstOrNull { it.startsWith("Features", ignoreCase = true) }
+            ?.substringAfter(':', "")
+            ?.lowercase()
+            ?.split(Regex("\\s+"))
+            ?.filter { it.isNotEmpty() }
+            ?.toSet()
+            ?: emptySet()
+    } ?: emptySet()
 } catch (_: Throwable) {
-    false
+    emptySet()
 }
 
+private fun hasArmDotProd(features: Set<String>): Boolean = "asimddp" in features
+
+private fun hasArmI8mm(features: Set<String>): Boolean =
+    "i8mm" in features && "asimddp" in features && ("asimdhp" in features || "fphp" in features)
+
 private fun loadNativeWithDotProd(baseName: String) {
-    if (hasArmDotProd()) {
+    val features = readArmCpuFeatures()
+    if (hasArmI8mm(features)) {
+        try {
+            System.loadLibrary("${baseName}_i8mm")
+            return
+        } catch (_: UnsatisfiedLinkError) {
+        }
+    }
+    if (hasArmDotProd(features)) {
         try {
             System.loadLibrary("${baseName}_dp")
             return

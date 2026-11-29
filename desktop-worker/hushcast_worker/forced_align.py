@@ -113,7 +113,17 @@ class ForcedAligner:
             return int(env)
         # CUDA only. Measured on an M-series Mac (8 x <=20 s windows, MMS_FA architecture):
         # MPS 4.7 s one at a time vs 6.4 s batched, and the CPU is slower batched too.
-        return 8 if self._device == "cuda" else 1
+        if self._device != "cuda":
+            return 1
+        try:
+            import torch
+
+            total_gb = torch.cuda.get_device_properties(0).total_memory / (1024**3)
+            if total_gb >= 20.0:
+                return 16
+        except Exception:
+            pass
+        return 8
 
     def _emissions(self, chunks: list[np.ndarray]) -> list:
         """
