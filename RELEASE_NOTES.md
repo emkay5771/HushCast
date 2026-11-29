@@ -1,3 +1,15 @@
+# HushCast v1.0.54-hushcast
+
+## What's New
+- **Faster on-device AI processing**: Added ARMv8.2+ `i8mm` native builds for Whisper and llama.cpp (with automatic runtime fallback to `dotprod`/base), enabled llama.cpp Flash Attention, and added length-sorted batching for sentence embeddings.
+- **2x faster Modal cloud processing**: Upgraded the cloud pipeline with batched Whisper transcription, dynamic embedding batching, overlapped CPU/GPU stages, and an L4 / A10G / T4 GPU pool with precompiled CUDA kernels.
+
+## Fixes
+- **Fix ad-skip and word-bleep timestamp drift on dynamically inserted (DAI) episodes**: When an episode finishes downloading while you are actively streaming it, playback now seamlessly switches to the downloaded local file at your current position so HushCast's ad skips and bleeps always match the exact audio copy that was analyzed.
+- **Clamp post-alignment word overlaps**: Prevents minor forced-alignment word end-time overlaps from bleeding across segment boundaries.
+
+---
+
 # HushCast v1.0.53-hushcast
 
 ## Fixes
