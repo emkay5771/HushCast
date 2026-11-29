@@ -252,7 +252,7 @@ _gpu_base_image = (
     )
     .env({
         "HF_HOME": "/data/models/hf",
-        "HUSHCAST_ASR_ENGINE": "parakeet",
+        "HUSHCAST_ASR_ENGINE": "faster-whisper",
     })
 )
 if _LOCAL_AD_TAGGER is not None:
