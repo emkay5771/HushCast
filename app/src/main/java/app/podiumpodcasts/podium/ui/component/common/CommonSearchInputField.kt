@@ -80,7 +80,7 @@ fun CommonSearchInputField(
                 IconButton(onClick = { textFieldState.clearText() }) {
                     Icon(
                         Icons.Rounded.Close,
-                        contentDescription = stringResource(R.string.common_action_close)
+                        contentDescription = "Clear"
                     )
                 }
             }
