@@ -357,10 +357,17 @@ def _decode_audio_streams_ffmpeg(
 
     ch24 = 2 if is_stereo else 1
     dur_cap = f"{max_seconds + 2.0:.3f}"
+    shm_dir: Optional[str] = None
+    try:
+        shm_path = Path("/dev/shm")
+        if shm_path.is_dir() and shutil.disk_usage(shm_path).free >= 1_500_000_000:
+            shm_dir = str(shm_path)
+    except Exception:
+        shm_dir = None
 
-    with tempfile.TemporaryDirectory(prefix="hushcast_dec_") as tmpdir:
-        p16 = Path(tmpdir) / "pcm16k.f32"
-        p24 = Path(tmpdir) / "pcm24k.f32"
+    with tempfile.TemporaryDirectory(prefix="hushcast_dec_", dir=shm_dir) as tmpdir:
+        p16 = Path(tmpdir) / "pcm16k.s16"
+        p24 = Path(tmpdir) / "pcm24k.s16"
         cmd = [
             ffmpeg,
             "-nostdin",
@@ -379,9 +386,9 @@ def _decode_audio_streams_ffmpeg(
             "-ar",
             "16000",
             "-c:a",
-            "pcm_f32le",
+            "pcm_s16le",
             "-f",
-            "f32le",
+            "s16le",
             str(p16),
             "-map",
             "0:a:0",
@@ -393,9 +400,9 @@ def _decode_audio_streams_ffmpeg(
             "-ar",
             "24000",
             "-c:a",
-            "pcm_f32le",
+            "pcm_s16le",
             "-f",
-            "f32le",
+            "s16le",
             str(p24),
         ]
         try:
@@ -408,23 +415,26 @@ def _decode_audio_streams_ffmpeg(
             size24 = p24.stat().st_size
             if size16 == 0 or size24 == 0:
                 return None
-            if size16 > max_16k * 4:
+            if size16 > max_16k * 2:
                 raise ValueError(limit_msg)
-            if size24 > max_24k * ch24 * 4:
+            if size24 > max_24k * ch24 * 2:
                 raise ValueError(limit_msg)
 
-            pcm_16k = np.fromfile(p16, dtype=np.float32)
-            raw_24k = np.fromfile(p24, dtype=np.float32)
+            scale = np.float32(1.0 / 32768.0)
+            pcm_16k = np.fromfile(p16, dtype=np.int16).astype(np.float32) * scale
+            raw_24k = np.fromfile(p24, dtype=np.int16)
             if is_stereo:
                 usable = len(raw_24k) - (len(raw_24k) % 2)
                 if usable <= 0:
                     return None
                 lr = raw_24k[:usable].reshape(-1, 2)
-                pcm_24k_mid = (lr[:, 0] + lr[:, 1]) * np.float32(0.5)
-                pcm_24k_side: Optional[np.ndarray] = (lr[:, 0] - lr[:, 1]) * np.float32(0.5)
+                half_scale = np.float32(0.5 / 32768.0)
+                pcm_24k_mid = (lr[:, 0].astype(np.float32) + lr[:, 1].astype(np.float32)) * half_scale
+                pcm_24k_side: Optional[np.ndarray] = (lr[:, 0].astype(np.float32) - lr[:, 1].astype(np.float32)) * half_scale
                 del lr, raw_24k
             else:
-                pcm_24k_mid = raw_24k
+                pcm_24k_mid = raw_24k.astype(np.float32) * scale
+                del raw_24k
                 pcm_24k_side = None
             return pcm_16k, pcm_24k_mid, pcm_24k_side, float(len(pcm_16k) / 16000.0)
         except ValueError:

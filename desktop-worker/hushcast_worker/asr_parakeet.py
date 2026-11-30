@@ -508,9 +508,10 @@ class ParakeetTranscriber:
                 if on_chunk_progress is not None:
                     on_chunk_progress(min(1.0, batch_ranges[-1][1] / float(total_samples)))
                 b0 += len(batch_ranges)
-        finally:
+        except Exception:
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
+            raise
 
         return flat_words
 
