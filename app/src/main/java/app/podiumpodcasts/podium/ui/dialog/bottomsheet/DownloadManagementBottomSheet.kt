@@ -84,34 +84,40 @@ fun DownloadManagementBottomSheet(
             horizontalAlignment = Alignment.End
         ) {
             item {
+                val isDownloaded = cachedBundle.download.state == PodcastEpisodeDownloadState.DOWNLOADED.value
+                val displaySize = if (isDownloaded) cachedBundle.download.size else cachedBundle.download.progress
                 DetailsList(
-                    listOf(
-                        DetailsListItemModel(
-                            icon = Icons.Rounded.Download,
-                            label = R.string.common_state,
-                            value = stringResource(
-                                cachedBundle.download.parseState().label
+                    buildList {
+                        add(
+                            DetailsListItemModel(
+                                icon = Icons.Rounded.Download,
+                                label = R.string.common_state,
+                                value = stringResource(
+                                    cachedBundle.download.parseState().label
+                                )
                             )
-                        ),
-
-                        DetailsListItemModel(
-                            icon = Icons.Rounded.DataUsage,
-                            label = R.string.common_size,
-                            value = when(cachedBundle.download.state) {
-                                PodcastEpisodeDownloadState.DOWNLOADED.value ->
-                                    formatFileSize(cachedBundle.download.size)
-
-                                else ->
-                                    formatFileSize(cachedBundle.download.progress)
-                            }
-                        ),
-
-                        DetailsListItemModel(
-                            icon = Icons.Rounded.CalendarMonth,
-                            label = R.string.common_downloaded_at,
-                            value = formatPubDate(context, (cachedBundle.download.timestamp / 1000))
                         )
-                    )
+
+                        if (displaySize > 0L) {
+                            add(
+                                DetailsListItemModel(
+                                    icon = Icons.Rounded.DataUsage,
+                                    label = R.string.common_size,
+                                    value = formatFileSize(displaySize)
+                                )
+                            )
+                        }
+
+                        if (isDownloaded && cachedBundle.download.timestamp > 0L) {
+                            add(
+                                DetailsListItemModel(
+                                    icon = Icons.Rounded.CalendarMonth,
+                                    label = R.string.common_downloaded_at,
+                                    value = formatPubDate(context, (cachedBundle.download.timestamp / 1000))
+                                )
+                            )
+                        }
+                    }
                 )
             }
 
