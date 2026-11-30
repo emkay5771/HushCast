@@ -135,7 +135,7 @@ fun SettingsRoute(
             verticalArrangement = Arrangement.spacedBy(ListItemDefaults.SegmentedGap)
         ) {
 
-            settingsGroup(header = "HushCast", key = "hushcast", spaceAbove = 0.dp) {
+            settingsGroup(header = "HushPod", key = "hushcast", spaceAbove = 0.dp) {
                 row { pos ->
                     val wordMuting by settingsRepository.hushCast.wordMutingEnabled.collectAsState(initial = true)
                     val adPolicy by settingsRepository.hushCast.adPolicyMode.collectAsState(initial = app.hushpod.automute.dsp.AdPolicyMode.AUTO_SKIP)
@@ -143,10 +143,10 @@ fun SettingsRoute(
                         app.hushpod.automute.engine.HushCastPrefs.isWorkerActive(context)
                     }
                     val modelsReady = remember { app.hushpod.automute.engine.ModelManager(context).areAllModelsReady() }
-                    // Same wording as the HushCast page's status: name the worker that's in use.
+                    // Same wording as the HushPod page's status: name the worker that's in use.
                     val whereLabel = when {
                         workerConfigured && app.hushpod.automute.engine.HushCastPrefs.getWorkerMode(context) ==
-                            app.hushpod.automute.engine.WorkerMode.HUSHCAST_CLOUD -> "HushCast Cloud"
+                            app.hushpod.automute.engine.WorkerMode.HUSHCAST_CLOUD -> "HushPod Cloud"
                         workerConfigured -> "BYO Desktop / Modal"
                         modelsReady -> "This phone"
                         else -> null
@@ -169,7 +169,7 @@ fun SettingsRoute(
                                 contentDescription = ""
                             )
                         },
-                        label = "HushCast",
+                        label = "HushPod",
                         description = statusDesc,
                         index = pos.index,
                         count = pos.count,
@@ -354,11 +354,11 @@ fun SettingsRoute(
                             )
                         },
                         label = "Source code",
-                        description = "View HushCast on GitHub",
+                        description = "View HushPod on GitHub",
                         index = pos.index,
                         count = pos.count,
                         onClick = {
-                            uriHandler.openUri("https://github.com/emkay5771/HushCast")
+                            uriHandler.openUri("https://github.com/emkay5771/HushPod")
                         }
                     )
                 }
@@ -388,8 +388,8 @@ fun SettingsRoute(
                                     contentDescription = ""
                                 )
                             },
-                            label = "Support HushCast on Ko-fi",
-                            description = "Help keep HushCast free and open source — buy me a coffee :)",
+                            label = "Support HushPod on Ko-fi",
+                            description = "Help keep HushPod free and open source — buy me a coffee :)",
                             index = pos.index,
                             count = pos.count,
                             onClick = {

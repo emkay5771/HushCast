@@ -47,13 +47,13 @@ fun EpisodeReadinessBadge(
     val isActionableNotProcessed = badge == ReadinessBadge.NOT_PROCESSED && onAnalyzeNowClick != null
     val (label, containerColor, contentColor, icon) = when {
         isActionableNotProcessed -> Quad(
-            "Analyze with HushCast",
+            "Analyze with HushPod",
             MaterialTheme.colorScheme.secondaryContainer,
             MaterialTheme.colorScheme.onSecondaryContainer,
             Icons.Rounded.AutoAwesome
         )
         badge == ReadinessBadge.READY -> Quad(
-            "HushCast ready",
+            "HushPod ready",
             MaterialTheme.colorScheme.primaryContainer,
             MaterialTheme.colorScheme.onPrimaryContainer,
             Icons.Rounded.CheckCircle
@@ -217,9 +217,9 @@ fun HushCastAnalyzeDialog(
         localModelsReady -> {
             title = if (isDownloaded) "Process on this phone?" else "Download and process?"
             body = if (isDownloaded) {
-                "Run on-device HushCast AI on \"$episodeTitle\" to transcribe, auto-mute words, and detect sponsor reads."
+                "Run on-device HushPod AI on \"$episodeTitle\" to transcribe, auto-mute words, and detect sponsor reads."
             } else {
-                "\"$episodeTitle\" isn't downloaded yet. Download it now to run on-device HushCast AI."
+                "\"$episodeTitle\" isn't downloaded yet. Download it now to run on-device HushPod AI."
             }
             primaryLabel = if (isDownloaded) "Process" else "Download & process"
             primaryAction = onAnalyzeOnDevice
@@ -232,8 +232,8 @@ fun HushCastAnalyzeDialog(
             }
         }
         else -> {
-            title = "Set up HushCast?"
-            body = "HushCast needs its on-phone models (about 455 MB) or a connected worker. Download the models over Wi-Fi now, or pair a worker in Settings → HushCast."
+            title = "Set up HushPod?"
+            body = "HushPod needs its on-phone models (about 455 MB) or a connected worker. Download the models over Wi-Fi now, or pair a worker in Settings → HushPod."
             primaryLabel = "Set up (Wi-Fi)"
             primaryAction = {
                 ModelDownloadWorker.enqueue(

@@ -64,7 +64,7 @@ class PodcastIndexClient {
             header("X-Auth-Key", apiKey)
             header("X-Auth-Date", authTime)
             header("Authorization", authHash)
-            header("User-Agent", "HushCast/1.0")
+            header("User-Agent", "HushPod/1.0")
         }.body()
 
         return response.feeds.mapNotNull { feed ->

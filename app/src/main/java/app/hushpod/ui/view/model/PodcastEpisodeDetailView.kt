@@ -495,7 +495,7 @@ fun PodcastEpisodeDetailView(
                 androidx.compose.material3.AlertDialog(
                     onDismissRequest = { showNeedsDownloadDialog = false },
                     title = { Text("Download and process this episode?") },
-                    text = { Text("HushCast needs the episode on your phone to transcribe it and find ads.") },
+                    text = { Text("HushPod needs the episode on your phone to transcribe it and find ads.") },
                     confirmButton = {
                         androidx.compose.material3.Button(
                             onClick = {

@@ -316,7 +316,7 @@ fun SettingsAppearancePane(
                         icon = { Icon(Icons.Rounded.Layers, contentDescription = null) },
                         label = "Blur behind sheets",
                         description = if (blurAvailable) {
-                            "Blur the player behind the speed, sleep timer, HushCast and Up Next sheets"
+                            "Blur the player behind the speed, sleep timer, HushPod and Up Next sheets"
                         } else {
                             "Not available right now"
                         },

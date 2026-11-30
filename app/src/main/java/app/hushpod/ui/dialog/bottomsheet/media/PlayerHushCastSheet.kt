@@ -187,7 +187,7 @@ fun PlayerHushCastSheet(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = "HushCast",
+                    text = "HushPod",
                     style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.SemiBold
                 )
@@ -516,7 +516,7 @@ fun PlayerHushCastSheet(
             )
             Text(
                 text = when (autoSkipScope) {
-                    AdAutoSkipScope.HIGH_CONFIDENCE_ONLY -> "Skips ads HushCast is sure about. All podcasts."
+                    AdAutoSkipScope.HIGH_CONFIDENCE_ONLY -> "Skips ads HushPod is sure about. All podcasts."
                     AdAutoSkipScope.ALL_DETECTED -> "Skips every detected ad, including likely ones. All podcasts."
                     AdAutoSkipScope.MODERATE_AND_HIGH -> "Balanced, set in Settings. All podcasts."
                 },

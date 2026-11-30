@@ -136,7 +136,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 
 enum class HushCastSettingsSection(val title: String) {
-    HUB("HushCast"),
+    HUB("HushPod"),
     MUTING("Muting"),
     SPONSORS("Sponsor skipping"),
     WORD_LIST("Word list"),
@@ -430,7 +430,7 @@ fun SettingsHushCastPane(
     LaunchedEffect(section) {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
-        // Only when HushCast Cloud is offered: otherwise opening Settings never contacts it.
+        // Only when HushPod Cloud is offered: otherwise opening Settings never contacts it.
         if (app.hushpod.billing.HushCastCloudFeature.enabled &&
             (section == HushCastSettingsSection.HUB || section == HushCastSettingsSection.PROCESSING)
         ) {
@@ -455,7 +455,7 @@ fun SettingsHushCastPane(
                     .collectAsStateWithLifecycle(initialValue = HushCastPrefs.getWorkerMode(context))
                 val workerConfigured = HushCastPrefs.isWorkerActive(context)
                 val whereLabel = when {
-                    workerMode == WorkerMode.HUSHCAST_CLOUD -> "HushCast Cloud"
+                    workerMode == WorkerMode.HUSHCAST_CLOUD -> "HushPod Cloud"
                     workerConfigured -> "BYO Desktop / Modal"
                     modelsReady -> "This phone"
                     else -> null
@@ -646,7 +646,7 @@ fun SettingsHushCastPane(
                                 },
                                 icon = { Icon(Icons.Rounded.GraphicEq, contentDescription = null) },
                                 label = "Mute words in previews",
-                                description = "For soundbites of episodes HushCast has already processed",
+                                description = "For soundbites of episodes HushPod has already processed",
                                 enabled = wordMutingEnabled,
                                 index = pos.index,
                                 count = pos.count
@@ -1244,7 +1244,7 @@ fun SettingsHushCastPane(
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     val modes = listOfNotNull(
                                         WorkerMode.OFF to "On-device",
-                                        (WorkerMode.HUSHCAST_CLOUD to "HushCast Cloud").takeIf {
+                                        (WorkerMode.HUSHCAST_CLOUD to "HushPod Cloud").takeIf {
                                             app.hushpod.billing.HushCastCloudFeature.enabled ||
                                                 workerMode == WorkerMode.HUSHCAST_CLOUD
                                         },
@@ -1445,7 +1445,7 @@ fun SettingsHushCastPane(
                                                             HushCastPrefs.setDesktopWorkerUrl(context, found.url)
                                                             desktopStatus = "Found ${found.serviceName} at ${found.url}"
                                                         } else {
-                                                            desktopStatus = "No HushCast worker found on local Wi-Fi."
+                                                            desktopStatus = "No HushPod worker found on local Wi-Fi."
                                                         }
                                                         desktopBusy = false
                                                     }
@@ -1759,7 +1759,7 @@ fun SettingsHushCastPane(
                                                     autoMuteDb.dao().observeAllStatuses().first()
                                                 }.getOrElse { emptyList() }
                                                 val header = buildString {
-                                                    appendLine("HushCast Diagnostics")
+                                                    appendLine("HushPod Diagnostics")
                                                     appendLine("App: $verName ($verCode)")
                                                     appendLine("Device: ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (Android ${android.os.Build.VERSION.RELEASE}, API ${android.os.Build.VERSION.SDK_INT})")
                                                     appendLine("Perf Cores: ${CpuTopology.performanceCoreCount()} • Thermal: ${CpuTopology.thermalStatusLabel(context)}")
@@ -1783,10 +1783,10 @@ fun SettingsHushCastPane(
                                             }
                                             val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
                                                 type = "text/plain"
-                                                putExtra(android.content.Intent.EXTRA_SUBJECT, "HushCast Diagnostic Logs")
+                                                putExtra(android.content.Intent.EXTRA_SUBJECT, "HushPod Diagnostic Logs")
                                                 putExtra(android.content.Intent.EXTRA_TEXT, logText)
                                             }
-                                            context.startActivity(android.content.Intent.createChooser(intent, "Export HushCast Logs"))
+                                            context.startActivity(android.content.Intent.createChooser(intent, "Export HushPod Logs"))
                                         }
                                     }
                                 )
@@ -1941,7 +1941,7 @@ fun SettingsHushCastPane(
     )
 }
 
-/** The list every HushCast section uses: grouped rows with M3E's small gap between them. */
+/** The list every HushPod section uses: grouped rows with M3E's small gap between them. */
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 private fun SettingsLazyColumn(

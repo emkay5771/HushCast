@@ -129,7 +129,7 @@ object HushCastAnalyze {
 
     /** A short confirmation to show after [start]. */
     fun message(outcome: Outcome): String = when (outcome) {
-        Outcome.SENT_TO_WORKER -> "Sent to your HushCast worker"
+        Outcome.SENT_TO_WORKER -> "Sent to your HushPod worker"
         Outcome.STARTED_ON_DEVICE -> "Analyzing on this phone"
         Outcome.WAITING_FOR_CHARGER -> "Will analyze when the phone is charging"
         Outcome.NEEDS_DOWNLOAD -> "Download the episode first"

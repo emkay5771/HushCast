@@ -229,7 +229,7 @@ fun MediaItemListItem(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.AutoAwesome,
-                                contentDescription = "Process with HushCast"
+                                contentDescription = "Process with HushPod"
                             )
                         }
                     }

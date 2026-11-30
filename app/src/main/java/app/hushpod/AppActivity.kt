@@ -146,14 +146,14 @@ class AppActivity : ComponentActivity() {
                         title = { Text("Pair desktop worker?") },
                         text = {
                             Text(
-                                "Allow HushCast to send episode titles and audio URLs to:\n\n${pairing.host}\n\n(${pairing.url})"
+                                "Allow HushPod to send episode titles and audio URLs to:\n\n${pairing.host}\n\n(${pairing.url})"
                             )
                         },
                         confirmButton = {
                             Button(
                                 onClick = {
                                     // Address and token first, then the mode: pairing always means
-                                    // the computer named in this dialog, never HushCast Cloud.
+                                    // the computer named in this dialog, never HushPod Cloud.
                                     app.hushpod.automute.engine.HushCastPrefs.setDesktopWorkerUrl(this@AppActivity, pairing.url)
                                     if (pairing.token.isNotBlank()) {
                                         app.hushpod.automute.engine.HushCastPrefs.setDesktopWorkerToken(this@AppActivity, pairing.token)

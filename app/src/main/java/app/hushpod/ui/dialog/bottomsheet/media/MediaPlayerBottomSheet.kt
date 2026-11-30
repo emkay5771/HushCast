@@ -1350,9 +1350,9 @@ fun MediaPlayerBottomSheet(
             text = {
                 Text(
                     when (ts) {
-                        is TranscriptLoadState.Transcribing -> "HushCast is currently transcribing this episode."
+                        is TranscriptLoadState.Transcribing -> "HushPod is currently transcribing this episode."
                         is TranscriptLoadState.NotProcessed -> if (ts.isDownloaded) {
-                            "Process this episode with HushCast to generate a synced transcript."
+                            "Process this episode with HushPod to generate a synced transcript."
                         } else {
                             "Download this episode to generate a synced transcript."
                         }
@@ -1393,7 +1393,7 @@ fun MediaPlayerBottomSheet(
         AlertDialog(
             onDismissRequest = { showNotDownloadedDialog = false },
             title = { Text("Download and process this episode?") },
-            text = { Text("HushCast needs the episode on your phone to transcribe it and find ads.") },
+            text = { Text("HushPod needs the episode on your phone to transcribe it and find ads.") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -2022,7 +2022,7 @@ private fun playerToolbarActionIcon(
 
 @Composable
 private fun PlayerActionToolbar(
-    /** Processing progress while the episode is being analyzed, drawn as a ring on the HushCast icon (R16). */
+    /** Processing progress while the episode is being analyzed, drawn as a ring on the HushPod icon (R16). */
     analysisPercent: Int?,
     shortcutActions: List<PlayerToolbarAction>,
     isProcessed: Boolean,
@@ -2078,12 +2078,12 @@ private fun PlayerActionToolbar(
                     }
 
                     if ((action == PlayerToolbarAction.HUSHCAST || action == PlayerToolbarAction.ANALYZE) && analysisPercent != null) {
-                        // R16: processing progress traced around the HushCast icon (1.0.27 behavior).
+                        // R16: processing progress traced around the HushPod icon (1.0.27 behavior).
                         CircularProgressIndicator(
                             progress = { (analysisPercent / 100f).coerceAtLeast(0.03f) },
                             modifier = Modifier
                                 .size(36.dp)
-                                .semantics { contentDescription = "HushCast, processing $analysisPercent%" },
+                                .semantics { contentDescription = "HushPod, processing $analysisPercent%" },
                             strokeWidth = 2.5.dp
                         )
                     }

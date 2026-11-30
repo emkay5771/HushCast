@@ -117,7 +117,7 @@ enum class RemainingTimeDisplayMode(val label: String) {
 }
 
 enum class PlayerToolbarAction(val label: String) {
-    HUSHCAST("HushCast"),
+    HUSHCAST("HushPod"),
     SPEED("Speed"),
     SLEEP("Sleep timer"),
     TRANSCRIPT("Transcript"),
@@ -126,7 +126,7 @@ enum class PlayerToolbarAction(val label: String) {
     GO_TO_PODCAST("Go to podcast"),
     EPISODE_DETAILS("Episode details & notes"),
     MARK_PLAYED("Mark played"),
-    ANALYZE("Analyze with HushCast AI")
+    ANALYZE("Analyze with HushPod AI")
 }
 
 @kotlinx.serialization.Serializable
@@ -348,7 +348,7 @@ class SettingsRepository(val context: Context) {
 
     val appearance = Appearance()
     val behavior = Behavior()
-    val hushCast = HushCast()
+    val hushCast = HushPod()
     val sync = Sync()
     val privacy = Privacy()
     val debug = Debug()
@@ -959,7 +959,7 @@ class SettingsRepository(val context: Context) {
         }
     }
 
-    inner class HushCast {
+    inner class HushPod {
         val wordMutingEnabled: Flow<Boolean> = dataStore.data.map { preferences ->
             preferences[SettingsKeys.HUSHCAST_WORD_MUTING_ENABLED] ?: true
         }
@@ -969,7 +969,7 @@ class SettingsRepository(val context: Context) {
         }
 
         /**
-         * Apply word muting to soundbite previews of episodes HushCast has already processed.
+         * Apply word muting to soundbite previews of episodes HushPod has already processed.
          * Off by default: previews play as published, and never download or process anything.
          */
         val previewMuting: Flow<Boolean> = dataStore.data.map { preferences ->

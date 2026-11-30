@@ -62,7 +62,7 @@ object HushCastPlans {
         ),
         SubscriptionPlan(
             id = PLAN_PLUS,
-            title = "HushCast Plus",
+            title = "HushPod Plus",
             subtitle = "Fast cloud processing for daily podcast listeners",
             priceLabel = "\$4.99/mo",
             hoursLabel = "25 hours / month",
@@ -73,7 +73,7 @@ object HushCastPlans {
         ),
         SubscriptionPlan(
             id = PLAN_PRO,
-            title = "HushCast Pro",
+            title = "HushPod Pro",
             subtitle = "High-volume cloud processing for heavy listeners",
             priceLabel = "\$9.99/mo",
             hoursLabel = "65 hours / month",

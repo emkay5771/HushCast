@@ -115,7 +115,7 @@ fun PaywallSheet(
                 )
                 Column {
                     Text(
-                        text = "HushCast Cloud",
+                        text = "HushPod Cloud",
                         style = MaterialTheme.typography.headlineSmall,
                         fontWeight = FontWeight.SemiBold
                     )
@@ -182,7 +182,7 @@ fun PaywallSheet(
                         when (val result = billingProvider.launchPurchase(hostActivity, plan.id)) {
                             is PurchaseResult.Success -> {
                                 useCloudAfterPurchase(context)
-                                statusMessage = "HushCast Cloud is active!"
+                                statusMessage = "HushPod Cloud is active!"
                                 onPlanActivated(result.entitlement)
                                 onDismiss()
                             }
@@ -488,8 +488,8 @@ fun formatCloudDuration(seconds: Int): String {
 
 private fun planDisplayName(planId: String): String = when (planId) {
     HushCastPlans.PLAN_TRIAL -> "Free Cloud Trial"
-    HushCastPlans.PLAN_PLUS -> "HushCast Plus"
-    HushCastPlans.PLAN_PRO -> "HushCast Pro"
+    HushCastPlans.PLAN_PLUS -> "HushPod Plus"
+    HushCastPlans.PLAN_PRO -> "HushPod Pro"
     HushCastPlans.PLAN_FREE -> "Free Local / BYO"
     else -> planId.replaceFirstChar { it.uppercaseChar() }
 }
