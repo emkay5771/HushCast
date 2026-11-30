@@ -103,7 +103,7 @@ def get_lan_ip() -> Optional[str]:
 
 def build_pairing_uri(url: str, token: str) -> str:
     clean_url = url.strip().rstrip("/")
-    return f"hushcast://pair?url={quote(clean_url, safe='')}&token={quote(token, safe='')}"
+    return f"hushpod://pair?url={quote(clean_url, safe='')}&token={quote(token, safe='')}"
 
 
 def print_pairing_qr(url: str, token: str) -> None:

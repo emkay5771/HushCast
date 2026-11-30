@@ -19,7 +19,7 @@ data class DiscoveredDesktopWorker(
  * Discovers HushCast Desktop Companion Workers on the local Wi-Fi network via mDNS (_hushcast._tcp.).
  */
 object DesktopWorkerDiscovery {
-    private const val SERVICE_TYPE = "_hushcast._tcp."
+    private const val SERVICE_TYPE = "_hushpod._tcp."
 
     suspend fun discoverFirst(
         context: Context,

@@ -1437,7 +1437,7 @@ fun SettingsHushCastPane(
                                                 enabled = !desktopBusy,
                                                 onClick = {
                                                     desktopBusy = true
-                                                    desktopStatus = "Searching Wi-Fi for _hushcast._tcp…"
+                                                    desktopStatus = "Searching Wi-Fi for _hushpod._tcp…"
                                                     scope.launch {
                                                         val found = app.hushpod.automute.desktop.DesktopWorkerDiscovery.discoverFirst(context)
                                                         if (found != null) {

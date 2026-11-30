@@ -140,9 +140,9 @@ GPU_HEALTH_REFRESH_SEC = 30.0
 GPU_WARM_SEC = 150.0
 GPU_STATS_TIMEOUT_SEC = 3.0
 
-app = modal.App("hushcast-worker")
-volume = modal.Volume.from_name("hushcast-data", create_if_missing=True)
-job_dict = modal.Dict.from_name("hushcast-jobs", create_if_missing=True)
+app = modal.App("hushpod-worker")
+volume = modal.Volume.from_name("hushpod-data", create_if_missing=True)
+job_dict = modal.Dict.from_name("hushpod-jobs", create_if_missing=True)
 
 _LOCAL_AD_TAGGER_CANDIDATES = [
     Path(__file__).resolve().parent.parent / "model/ad_tagger.onnx",
@@ -458,7 +458,7 @@ def setup_models() -> None:
     cpu=4.0,
     memory=16384,
     volumes={str(DATA_DIR): volume},
-    secrets=[modal.Secret.from_name("hushcast-token")],
+    secrets=[modal.Secret.from_name("hushpod-token")],
     max_containers=2,
     scaledown_window=30,
     timeout=1800,
@@ -974,7 +974,7 @@ def _gpu_health_view(record: dict[str, Any], stats: Optional[GpuQueueStats], now
     cpu=1.0,
     memory=1024,
     volumes={str(DATA_DIR): volume},
-    secrets=[modal.Secret.from_name("hushcast-token")],
+    secrets=[modal.Secret.from_name("hushpod-token")],
     max_containers=2,
     scaledown_window=120,
     timeout=300,
@@ -1005,17 +1005,17 @@ def fastapi_app():
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
     log = logging.getLogger("hushcast_worker.modal")
-    token = (os.environ.get("HUSHCAST_WORKER_TOKEN") or "").strip()
-    gateway_secret = (os.environ.get("HUSHCAST_GATEWAY_SECRET") or "").strip()
+    token = (os.environ.get("HUSHPOD_WORKER_TOKEN") or os.environ.get("HUSHCAST_WORKER_TOKEN") or "").strip()
+    gateway_secret = (os.environ.get("HUSHPOD_GATEWAY_SECRET") or os.environ.get("HUSHCAST_GATEWAY_SECRET") or "").strip()
     if not token and not gateway_secret:
         raise RuntimeError(
-            "HUSHCAST_WORKER_TOKEN or HUSHCAST_GATEWAY_SECRET must be set. "
-            "Run: modal secret create hushcast-token HUSHCAST_WORKER_TOKEN=<token>"
+            "HUSHPOD_WORKER_TOKEN or HUSHPOD_GATEWAY_SECRET must be set. "
+            "Run: modal secret create hushpod-token HUSHPOD_WORKER_TOKEN=<token>"
         )
 
     cache = WorkerCache(CACHE_DIR)
     web = FastAPI(
-        title="HushCast Cloud Worker",
+        title="HushPod Cloud Worker",
         version=__version__,
         docs_url=None,
         redoc_url=None,

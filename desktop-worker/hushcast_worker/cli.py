@@ -604,8 +604,8 @@ def main() -> None:
         try:
             hostname = socket.gethostname().split(".")[0]
             info = ServiceInfo(
-                "_hushcast._tcp.local.",
-                f"HushCast-{hostname}._hushcast._tcp.local.",
+                "_hushpod._tcp.local.",
+                f"HushPod-{hostname}._hushpod._tcp.local.",
                 addresses=[socket.inet_aton(ip) for ip in lan_ips],
                 port=args.port,
                 properties={
