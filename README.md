@@ -1,15 +1,15 @@
-# HushCast
+# HushPod
 
 ![License](https://img.shields.io/github/license/emkay5771/HushCast?style=for-the-badge) ![GitHub release (latest by date)](https://img.shields.io/github/v/release/emkay5771/HushCast?style=for-the-badge)
 
-**HushCast** is a privacy-first, open-source podcast app for **Android** that automatically mutes or removes unwanted words and skips sponsor reads—using AI that runs **right on your phone**, on your **home Mac/PC**, or on your own **free-tier cloud GPU**.
+**HushPod** is a privacy-first, open-source podcast app for **Android** that automatically mutes or removes unwanted words and skips sponsor reads—using AI that runs **right on your phone**, on your **home Mac/PC**, or on your own **free-tier cloud GPU**.
 
 > [!NOTE]
-> **First-time setup on your phone:** After installing the APK, open **Settings → HushCast** to either download the on-device AI models over Wi-Fi **or** pair a Desktop/Cloud Companion Worker via QR code or local network discovery.
+> **First-time setup on your phone:** After installing the APK, open **Settings → HushPod** to either download the on-device AI models over Wi-Fi **or** pair a Desktop/Cloud Companion Worker via QR code or local network discovery.
 
 ---
 
-## 🌟 Why HushCast?
+## 🌟 Why HushPod?
 
 ### 🔇 Mute, Duck, Bleep, or Snip Out Any Word
 - **Five ways to handle matched words**:
@@ -21,11 +21,11 @@
 - **Built-in filters & custom rules**: **Profanity** (**Light** / **Standard** / **Strict** levels, with per-podcast overrides), **Explicit Content**, and **Religious Exclamations** filters, plus your own custom words and regex rules. Smart matching catches compounds, words inside longer words, plurals, hyphenated forms, and asterisk-masked words (`f***`, `s**t`) while leaving similar everyday words and names alone.
 
 ### 📑 Auto-Generated Chapters, Transcripts & Summaries
-- **Jump straight to the topics you care about**: HushCast automatically breaks episodes into timestamped **Chapters**—even for podcasts that don't include chapters in their feed—right on your phone (using embedding topic-shift boundaries + TF-IDF titles) or with natural LLM-written titles when paired with a Desktop or Cloud Worker.
+- **Jump straight to the topics you care about**: HushPod automatically breaks episodes into timestamped **Chapters**—even for podcasts that don't include chapters in their feed—right on your phone (using embedding topic-shift boundaries + TF-IDF titles) or with natural LLM-written titles when paired with a Desktop or Cloud Worker.
 - **Speaker-labeled transcripts & summaries**: Follow along with live-highlighted transcripts, and when paired with a Desktop or Cloud Worker, unlock speaker labels (`Speaker 1`, `Speaker 2`, …), AI-generated episode summaries, and search across analyzed episodes by meaning.
 
 ### ⏭️ Skip Sponsor Reads Automatically—With a Safety Net
-- **Hands-free ad skipping**: HushCast detects host-read ads and sponsor segments and jumps right past them.
+- **Hands-free ad skipping**: HushPod detects host-read ads and sponsor segments and jumps right past them.
 - **One-tap Undo & indicator chime**: Optionally play a subtle chime when a sponsor is skipped, and tap **Undo** in the player if you ever want to hear a segment back.
 - **See what's coming**: Detected sponsor spans and muted words appear directly on the player scrubber and miniplayer progress bar, and collapse into neat pills in the transcript view.
 
@@ -41,7 +41,7 @@
 
 ## ⚡ Choosing a Processing Method (Practical Comparison)
 
-HushCast can analyze episodes in three ways. Switch anytime in **Settings → HushCast** (under **Automatic downloads**, pick **Auto** to prefer your paired worker and fall back to your phone, **On-device** to always use your phone, or **Skip** to download audio without analyzing).
+HushPod can analyze episodes in three ways. Switch anytime in **Settings → HushPod** (under **Automatic downloads**, pick **Auto** to prefer your paired worker and fall back to your phone, **On-device** to always use your phone, or **Skip** to download audio without analyzing).
 
 | What matters to you | 📱 On-Device (Phone Only) | 🖥️ Desktop Worker (Your Mac / PC) | ☁️ Cloud Worker (Modal) |
 | :--- | :--- | :--- | :--- |
@@ -57,16 +57,16 @@ HushCast can analyze episodes in three ways. Switch anytime in **Settings → Hu
 
 ## 🧠 How the AI Engine Works (Technical Overview)
 
-Under the hood, HushCast runs a staged pipeline so even mid-range phones stay within safe memory limits while cloud/desktop workers maximize GPU overlap:
+Under the hood, HushPod runs a staged pipeline so even mid-range phones stay within safe memory limits while cloud/desktop workers maximize GPU overlap:
 
 1. **Speech-to-Text & Word Alignment**
-   - **Fast-path transcripts**: If a podcast provides Podcasting 2.0 JSON, SRT, or VTT transcripts, HushCast runs a 30-second audio spot-check to verify timing before skipping full transcription.
+   - **Fast-path transcripts**: If a podcast provides Podcasting 2.0 JSON, SRT, or VTT transcripts, HushPod runs a 30-second audio spot-check to verify timing before skipping full transcription.
    - **On-device fallback**: Otherwise, `whisper.cpp` (with ARMv8.2 `i8mm` acceleration, DTW word-level timestamps) and Silero VAD transcribe the audio into exact word start/end milliseconds.
    - **Real-time audio DSP**: During playback, a custom Media3 `AudioProcessor` applies 8ms cosine fade ramps (for Hard Silence / Duck / Bleep) or 12ms cosine crossfades (for Sample-Drop Micro-Skip) directly to the PCM audio stream.
 
 2. **Ad & Sponsor Detection + On-Device Chapters**
    - Once transcription finishes, Whisper is unloaded from RAM before loading `Qwen3-Embedding-0.6B` (`llama.cpp` with Flash Attention) + `ad_tagger.onnx` sequentially. This detects host-read sponsor boundaries without spiking peak memory.
-   - Reusing those same sentence embeddings in memory (with zero extra model downloads), HushCast detects topic-shift chapter boundaries on non-ad segments and generates TF-IDF chapter titles in ~65–110 ms.
+   - Reusing those same sentence embeddings in memory (with zero extra model downloads), HushPod detects topic-shift chapter boundaries on non-ad segments and generates TF-IDF chapter titles in ~65–110 ms.
 
 3. **Desktop / Cloud Companion Worker (`desktop-worker`)**
    - **Zero-Drift DAI Sync**: Dynamic Ad Insertion (DAI) shifts timestamps between downloads. To prevent drift, the worker downloads the episode first, runs the full ML pipeline, and serves **both the exact audio bytes and the analysis bundle** keyed by `fileSha256` to your phone (with parallel early audio pull while ML runs).
@@ -81,16 +81,16 @@ Under the hood, HushCast runs a staged pipeline so even mid-range phones stay wi
 
 ### Android App
 1. Go to the [**Releases**](https://github.com/emkay5771/HushCast/releases) page on GitHub.
-2. Download the latest `HushCast-*.apk` on your Android phone (`arm64-v8a`, **Android 14+ / API 34+**).
+2. Download the latest `HushPod-*.apk` on your Android phone (`arm64-v8a`, **Android 14+ / API 34+**).
 3. Open the downloaded file and allow **Install unknown apps** if prompted.
-4. Open **HushCast → Settings → HushCast** to download the on-device AI models or pair your Desktop/Cloud Companion Worker.
+4. Open **HushPod → Settings → HushPod** to download the on-device AI models or pair your Desktop/Cloud Companion Worker.
 
 #### Android Auto
-Android Auto only shows media apps installed from the Play Store, unless you allow others. Because HushCast is installed from GitHub (or Obtainium), turn this on once:
+Android Auto only shows media apps installed from the Play Store, unless you allow others. Because HushPod is installed from GitHub (or Obtainium), turn this on once:
 1. On your phone, open **Android Auto settings** (Settings → Connected devices → Connection preferences → Android Auto).
 2. Scroll to **Version** and tap it 10 times, then confirm to turn on **developer mode**.
 3. Open the **⋮** menu → **Developer settings** and turn on **Unknown sources**.
-4. Reconnect to your car. HushCast appears in the car's app launcher.
+4. Reconnect to your car. HushPod appears in the car's app launcher.
 
 ### Desktop / Cloud Companion Worker (Optional)
 See [`desktop-worker/README.md`](desktop-worker/README.md) for macOS Apple Silicon Metal setup, cache CLI flags, and Modal serverless GPU deployment.
@@ -103,8 +103,8 @@ Requires **JDK 17+** and **Android SDK 37** (`platforms;android-37.0`, `build-to
 
 1. Clone the repository:
    ```bash
-   git clone https://github.com/emkay5771/HushCast.git
-   cd HushCast
+   git clone https://github.com/emkay5771/HushPod.git
+   cd HushPod
    ```
 2. Create a `local.properties` file in the project root (already gitignored) with your Android SDK path and optional [Podcast Index](https://api.podcastindex.org/) API credentials:
    ```properties
@@ -122,8 +122,7 @@ Requires **JDK 17+** and **Android SDK 37** (`platforms;android-37.0`, `build-to
 
 ## 🙏 Attribution & License
 
-- Built on [**podium**](https://github.com/aimok04/podium)
-- Incorporates ideas and capabilities from [**AntennaPod**](https://github.com/AntennaPod/AntennaPod), [**podcast-ad-tagger**](https://github.com/Q726kbXuN/podcast-ad-tagger), [**NVIDIA NeMo / Parakeet TDT**](https://github.com/NVIDIA/NeMo), [**WeSpeaker**](https://github.com/wenet-e2e/wespeaker), [**whisper.cpp**](https://github.com/ggml-org/whisper.cpp), and [**llama.cpp**](https://github.com/ggml-org/llama.cpp)
+- Incorporates ideas and capabilities from [**podium**](https://github.com/aimok04/podium), [**AntennaPod**](https://github.com/AntennaPod/AntennaPod), [**podcast-ad-tagger**](https://github.com/Q726kbXuN/podcast-ad-tagger), [**NVIDIA NeMo / Parakeet TDT**](https://github.com/NVIDIA/NeMo), [**WeSpeaker**](https://github.com/wenet-e2e/wespeaker), [**whisper.cpp**](https://github.com/ggml-org/whisper.cpp), and [**llama.cpp**](https://github.com/ggml-org/llama.cpp)
 
 Licensed under the [**GNU General Public License v3.0 or later**](/LICENSE).
 
@@ -134,7 +133,7 @@ Licensed under the [**GNU General Public License v3.0 or later**](/LICENSE).
 <p align="center">
   <img src="images/screenshots/01.png" width="210" alt="Home & Miniplayer" />
   <img src="images/screenshots/02.png" width="210" alt="Full-Screen Player" />
-  <img src="images/screenshots/06.png" width="210" alt="HushCast Controls" />
+  <img src="images/screenshots/06.png" width="210" alt="HushPod Controls" />
   <br />
   <img src="images/screenshots/03.png" width="210" alt="Transcript with Collapsed Sponsor Pill" />
   <img src="images/screenshots/04.png" width="210" alt="Transcript with Muted Words" />
