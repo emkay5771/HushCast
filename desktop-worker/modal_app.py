@@ -263,8 +263,9 @@ _gpu_base_image = (
     .env({
         "HF_HOME": "/data/models/hf",
         "HUSHCAST_ASR_ENGINE": "parakeet",
-        "HUSHCAST_PARAKEET_MODEL": "nvidia/parakeet-tdt-0.6b-v2",
+        "HUSHCAST_PARAKEET_MODEL": "nvidia/parakeet-tdt-0.6b-v3",
         "HUSHCAST_PARAKEET_RUNTIME": "nemo",
+        "HUSHCAST_DIARIZER_THRESHOLD": "0.46",
     })
 )
 if _LOCAL_AD_TAGGER is not None:
