@@ -58,6 +58,7 @@ class PodcastEpisodeDownloadWorker(
             var lastTitle = ""
             var lastNotifPct = 0
             var lastNotifMs = 0L
+            var lastNotifStage = ""
             val worker = PodcastEpisodeDownloadWork(applicationContext, db)
             val isFinalAttempt = runAttemptCount >= 4
             val outcome = worker.doWork(
@@ -86,14 +87,16 @@ class PodcastEpisodeDownloadWorker(
                 if (title.isNotBlank()) lastTitle = title
                 val clampedPct = maxOf(lastNotifPct, pct.coerceIn(0, 100))
                 val now = System.currentTimeMillis()
-                if (now - lastNotifMs < 500L && clampedPct < 100 && clampedPct == lastNotifPct) {
+                val stageChanged = sourceLabel != lastNotifStage
+                if (!stageChanged && clampedPct == lastNotifPct) {
                     return@doWork
                 }
-                if (now - lastNotifMs < 500L && clampedPct < 100) {
+                if (now - lastNotifMs < 400L && !stageChanged && clampedPct < 97) {
                     return@doWork
                 }
                 lastNotifMs = now
                 lastNotifPct = clampedPct
+                lastNotifStage = sourceLabel
                 runCatching {
                     setForegroundAsync(
                         createDownloadForegroundInfo(
@@ -203,11 +206,28 @@ class PodcastEpisodeDownloadWorker(
     ): ForegroundInfo {
         ensureNotificationChannels(applicationContext)
         val cancelIntent = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
+        val launchPendingIntent = applicationContext.packageManager
+            .getLaunchIntentForPackage(applicationContext.packageName)
+            ?.let {
+                PendingIntent.getActivity(
+                    applicationContext,
+                    episodeId.hashCode(),
+                    it,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            }
         val clamped = percent.coerceIn(0, 100)
-        val chipText = if (clamped > 0) "$clamped%" else "…"
+        val isQueued = sourceLabel.contains("queue", ignoreCase = true) ||
+            sourceLabel.contains("starting gpu", ignoreCase = true) ||
+            sourceLabel.contains("waiting", ignoreCase = true)
+        val chipText = when {
+            clamped > 0 -> "$clamped%"
+            isQueued -> "Queue"
+            else -> "…"
+        }
         val builder = NotificationCompat.Builder(applicationContext, DOWNLOAD_CHANNEL_ID)
             .setContentTitle(title.ifBlank { "Downloading episode" })
-            .setContentText(if (clamped > 0) "$sourceLabel • $clamped%" else sourceLabel)
+            .setContentText(sourceLabel)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -216,13 +236,38 @@ class PodcastEpisodeDownloadWorker(
             .setShortCriticalText(chipText)
             .setProgress(100, clamped, clamped == 0)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelIntent)
+        if (clamped > 0) {
+            builder.setSubText("$clamped%")
+        }
+        if (launchPendingIntent != null) {
+            builder.setContentIntent(launchPendingIntent)
+        }
 
         if (android.os.Build.VERSION.SDK_INT >= 36) {
-            builder.setStyle(
-                NotificationCompat.ProgressStyle()
-                    .setProgress(clamped)
-                    .setProgressIndeterminate(clamped == 0)
-            )
+            val style = NotificationCompat.ProgressStyle()
+                .setProgress(clamped)
+                .setProgressIndeterminate(clamped == 0)
+            if (isAnalysis) {
+                // 4 pipeline phases summing to 100:
+                // 0..20 Audio & Queue | 20..65 Transcribe | 65..88 Align/Speakers/Ads | 88..100 Chapters & Save
+                style
+                    .setProgressSegments(
+                        listOf(
+                            NotificationCompat.ProgressStyle.Segment(20).setColor(0xFF5C6BC0.toInt()),
+                            NotificationCompat.ProgressStyle.Segment(45).setColor(0xFF26A69A.toInt()),
+                            NotificationCompat.ProgressStyle.Segment(23).setColor(0xFFFFA726.toInt()),
+                            NotificationCompat.ProgressStyle.Segment(12).setColor(0xFF66BB6A.toInt()),
+                        )
+                    )
+                    .setProgressPoints(
+                        listOf(
+                            NotificationCompat.ProgressStyle.Point(20).setColor(0xFF5C6BC0.toInt()),
+                            NotificationCompat.ProgressStyle.Point(65).setColor(0xFF26A69A.toInt()),
+                            NotificationCompat.ProgressStyle.Point(88).setColor(0xFFFFA726.toInt()),
+                        )
+                    )
+            }
+            builder.setStyle(style)
         }
 
         val notification = builder.build()

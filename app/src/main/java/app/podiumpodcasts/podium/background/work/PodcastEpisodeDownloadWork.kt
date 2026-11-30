@@ -553,6 +553,14 @@ class PodcastEpisodeDownloadWork(
                     }
                 }
 
+                val earlyAudioPct = java.util.concurrent.atomic.AtomicInteger(0)
+
+                fun formatEtaShort(etaSec: Int?): String? {
+                    val s = etaSec ?: return null
+                    if (s <= 0) return null
+                    return if (s < 60) "~${s}s left" else "~${s / 60}m ${s % 60}s left"
+                }
+
                 val ready = app.hushcast.automute.desktop.DesktopWorkerClient.pollJobUntilReady(
                     baseUrl = workerUrl,
                     token = token,
@@ -577,14 +585,25 @@ class PodcastEpisodeDownloadWork(
                                         token = token,
                                         expectedSha256 = shaEarly,
                                         destFile = destFile
-                                    )
+                                    ) { received, total ->
+                                        if (total > 0L) {
+                                            earlyAudioPct.set(((received * 100L) / total).toInt().coerceIn(0, 100))
+                                        }
+                                    }
                                 }
+                                earlyAudioPct.set(100)
                                 true
                             }.getOrDefault(false)
                         }
                     }
 
-                    val rawPct = (5 + ((status.progressPercent * 65) / 100)).coerceIn(5, 70)
+                    // Blend server ML progress (80 pts) + parallel early audio pull (10 pts) across 5..95%
+                    // so the Live Activity never stalls at 70% when early audio pull finishes in parallel.
+                    val rawPct = if (reprocessStage != null) {
+                        (5 + ((status.progressPercent * 90) / 100)).coerceIn(5, 95)
+                    } else {
+                        (5 + ((status.progressPercent * 80) / 100) + ((earlyAudioPct.get() * 10) / 100)).coerceIn(5, 95)
+                    }
                     val unifiedPct = maxOf(highestPct, rawPct)
                     highestPct = unifiedPct
                     if (status.state == "QUEUED") {
@@ -594,8 +613,18 @@ class PodcastEpisodeDownloadWork(
                     }
                     lastJobState = status.state
                     lastJobQueuePosition = status.queuePosition
-                    val friendlyStage = queuedLabel()
+                    val baseStage = queuedLabel()
                         ?: friendlyWorkerStage(status.stageLabel.ifBlank { status.state }, status.stage)
+                    val etaText = if (status.state != "QUEUED" && status.state != "READY") {
+                        formatEtaShort(status.etaSec)
+                    } else {
+                        null
+                    }
+                    val friendlyStage = if (etaText != null && !baseStage.contains("left", ignoreCase = true)) {
+                        "${baseStage.trimEnd('…', '.')} • $etaText"
+                    } else {
+                        baseStage
+                    }
                     publishStage(unifiedPct, friendlyStage)
                 }
                 queueTicker?.cancel()
@@ -603,6 +632,9 @@ class PodcastEpisodeDownloadWork(
                 Log.i("HushCastDesktop", "Job ${trackedJobId ?: job.jobId} READY ep=$episodeId sha=${sha256.take(12)}")
 
                 val earlyPulledOk = if (earlyAudioSha == sha256 && earlyAudioDeferred != null) {
+                    if (!earlyAudioDeferred!!.isCompleted) {
+                        publishStage(maxOf(highestPct, 88), "Finishing audio download…")
+                    }
                     runCatching { earlyAudioDeferred!!.await() }.getOrDefault(false)
                 } else {
                     false
@@ -614,9 +646,8 @@ class PodcastEpisodeDownloadWork(
                 }
 
                 if (!localAlreadyMatches) {
-                    highestPct = maxOf(highestPct, 72)
-                    statusChannel.trySend(highestPct to "Saving to phone…")
-                    onProgressUpdate?.invoke(title, "Saving to phone…", highestPct)
+                    highestPct = maxOf(highestPct, 86)
+                    publishStage(highestPct, "Saving audio to phone…")
                     var lastStatusUpdateMs = 0L
                     var lastTransferNotifyMs = 0L
                     var lastTransferNotifyPct = highestPct
@@ -628,33 +659,35 @@ class PodcastEpisodeDownloadWork(
                     ) { received, total ->
                         if (total > 0L) {
                             val now = System.currentTimeMillis()
-                            val rawPct = (72 + ((received * 26L) / total).toInt()).coerceIn(72, 98)
+                            val rawPct = (86 + ((received * 10L) / total).toInt()).coerceIn(86, 96)
                             val unifiedPct = maxOf(highestPct, rawPct)
                             highestPct = unifiedPct
-                            if (unifiedPct != lastTransferNotifyPct && (now - lastTransferNotifyMs >= 500L || unifiedPct >= 98)) {
+                            val dlPct = (received * 100L / total).toInt()
+                            if (unifiedPct != lastTransferNotifyPct && (now - lastTransferNotifyMs >= 500L || unifiedPct >= 96)) {
                                 lastTransferNotifyMs = now
                                 lastTransferNotifyPct = unifiedPct
-                                DownloadTracker.update(episodeId, unifiedPct.toLong(), 100L, "Saving to phone…")
-                                onProgressUpdate?.invoke(title, "Saving to phone…", unifiedPct)
+                                val label = "Saving audio ($dlPct%)"
+                                DownloadTracker.update(episodeId, unifiedPct.toLong(), 100L, label)
+                                onProgressUpdate?.invoke(title, label, unifiedPct)
                             }
                             if (now - lastStatusUpdateMs >= 500L) {
                                 lastStatusUpdateMs = now
-                                statusChannel.trySend(
-                                    unifiedPct to "Saving to phone (${(received * 100L / total).toInt()}%)"
-                                )
+                                statusChannel.trySend(unifiedPct to "Saving audio ($dlPct%)")
                             }
                         }
                     }
                 }
 
-                statusChannel.close()
-                statusWriter.join()
-                reportDesktopStatus(98, "Finishing up…")
+                publishStage(maxOf(highestPct, 97), "Fetching analysis…")
                 val bundle = app.hushcast.automute.desktop.DesktopWorkerClient.fetchBundle(
                     baseUrl = workerUrl,
                     token = token,
                     sha256 = sha256
                 )
+                publishStage(maxOf(highestPct, 99), "Saving to library…")
+                statusChannel.close()
+                statusWriter.join()
+                reportDesktopStatus(99, "Saving to library…")
                 app.hushcast.automute.worker.EpisodeAnalysisWorker.cancelEpisode(context, episodeId)
                 val mutePrecision = app.hushcast.automute.engine.HushCastPrefs.getMuteTimingPrecision(context)
                 app.hushcast.automute.desktop.DesktopWorkerClient.ingestBundleIntoDb(
