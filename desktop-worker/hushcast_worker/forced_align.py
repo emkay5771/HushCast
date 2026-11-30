@@ -92,6 +92,8 @@ class ForcedAligner:
                 self._sample_rate = int(getattr(bundle, "sample_rate", 16000))
                 model = bundle.get_model(with_star=False).to(self._device)
                 model.eval()
+                if self._device == "cuda":
+                    model = model.half()
                 self._model = model
                 self._tokenizer = bundle.get_tokenizer()
                 self._aligner = bundle.get_aligner()
@@ -125,10 +127,10 @@ class ForcedAligner:
 
             total_gb = torch.cuda.get_device_properties(0).total_memory / (1024**3)
             if total_gb >= 20.0:
-                return 16
+                return 24
         except Exception:
             pass
-        return 8
+        return 12
 
     def _emissions(self, chunks: list[np.ndarray]) -> list:
         """
@@ -141,15 +143,18 @@ class ForcedAligner:
 
         import torch
 
+        use_fp16 = self._device == "cuda"
+        in_dtype = torch.float16 if use_fp16 else torch.float32
+
         def _amp():
-            if self._device == "cuda":
+            if use_fp16:
                 return torch.amp.autocast("cuda", dtype=torch.float16)
             return contextlib.nullcontext()
 
         if len(chunks) == 1 or not self._batchable:
             out = []
             for chunk in chunks:
-                wav = torch.from_numpy(chunk).unsqueeze(0).to(device=self._device, dtype=torch.float32)
+                wav = torch.from_numpy(chunk).unsqueeze(0).to(device=self._device, dtype=in_dtype)
                 with torch.inference_mode(), _amp():
                     emission, _ = self._model(wav)
                 out.append(emission[0].float().cpu())
@@ -162,14 +167,15 @@ class ForcedAligner:
                 w = torch.from_numpy(chunk).unsqueeze(0).to(device=self._device, dtype=torch.float32)
                 if wrapper.normalize_waveform:
                     w = torch.nn.functional.layer_norm(w, w.shape)
-                rows.append(w[0])
+                rows.append(w[0].to(dtype=in_dtype))
             lengths = torch.tensor([len(c) for c in chunks], device=self._device)
             batch = torch.nn.utils.rnn.pad_sequence(rows, batch_first=True)
             with _amp():
                 emission, out_lens = wrapper.model(batch, lengths)
-                if wrapper.apply_log_softmax:
-                    emission = torch.nn.functional.log_softmax(emission, dim=-1)
-            emission = emission.float().cpu()
+            emission = emission.float()
+            if wrapper.apply_log_softmax:
+                emission = torch.nn.functional.log_softmax(emission, dim=-1)
+            emission = emission.cpu()
             out_lens = out_lens.cpu()
         return [emission[b, : int(out_lens[b])] for b in range(len(chunks))]
 
@@ -281,13 +287,15 @@ class ForcedAligner:
                     continue
 
         if ctc_hits:
-            n_ctc = _apply_ctc_profanity_hits(words, ctc_hits, internal_scores)
+            n_ctc = _apply_ctc_profanity_hits(words, ctc_hits, internal_scores, segments=segments)
             if n_ctc > 0:
                 logger.info(
                     "MMS_FA CTC acoustic scan recovered %d missed profanity word(s) (from %d raw hits)",
                     n_ctc,
                     len(ctc_hits),
                 )
+
+        _free_device_cache(self._device)
 
         if scores_log:
             arr_s = np.asarray(scores_log, dtype=np.float32)
@@ -406,19 +414,19 @@ def _is_batchable(model) -> bool:
 # ---------------------------------------------------------------------------------------------
 
 _CTC_PROFANITY_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    # Unmistakable multi-syllable/long swear sequences: safe without strict word boundaries
-    # so fast connected crosstalk ("ifukinhate") is still caught even with zero blank frames.
+    # Unmistakable multi-syllable swear sequences (strict 'u' prevents 'faking'/'faked'/'faker'/'fact').
     (re.compile(r"bul+sh[ie]t"), "bullshit"),
-    (re.compile(r"f[ua]c*k+in+g?"), "fucking"),
-    (re.compile(r"f[ua]c*k+er+s?"), "fucker"),
-    (re.compile(r"f[ua]c*k+(?:ed|t)"), "fucked"),
-    # Shorter roots keep word boundaries (with 20ms blank_gap_frames=1) to prevent false positives.
-    (re.compile(r"\bf[ua]c*k+\b"), "fuck"),
+    (re.compile(r"fu+c*k+in+g?"), "fucking"),
+    (re.compile(r"fu+c*k+er+s?"), "fucker"),
+    (re.compile(r"fu+c*k+(?:ed|t)"), "fucked"),
+    # Shorter roots require word boundaries (40ms blank_gap_frames=2) and strict vowel/consonant patterns
+    # so 'cant', 'beach', 'sheet', 'push it' cannot false-positive.
+    (re.compile(r"\bfu+c*k+\b"), "fuck"),
     (re.compile(r"\bsh[ie]t+y\b"), "shitty"),
     (re.compile(r"\bsh[ie]t+in+g?\b"), "shitting"),
     (re.compile(r"\bsh[ie]t+\b"), "shit"),
-    (re.compile(r"\bb[ie]t*ch(?:es|in+g?)?\b"), "bitch"),
-    (re.compile(r"\bc[ua]nt+s?\b"), "cunt"),
+    (re.compile(r"\bbit+ch(?:es|in+g?)?\b"), "bitch"),
+    (re.compile(r"\bcu+nt+s?\b"), "cunt"),
 )
 
 _CTC_CONFUSABLE_WORDS: frozenset[str] = frozenset({
@@ -440,13 +448,12 @@ def scan_ctc_profanity(
     chunk_s: float,
     ratio: float,
     *,
-    min_mean_prob: float = 0.42,
-    blank_gap_frames: int = 1,
+    min_mean_prob: float = 0.52,
+    blank_gap_frames: int = 2,
 ) -> list[WordDto]:
     """Greedy-decodes an MMS_FA CTC emission matrix `[T, V]` and returns high-confidence profanity hits."""
     if em_cpu is None or not labels:
         return []
-    # Support both torch.Tensor and numpy ndarray for easy unit testing
     arr = em_cpu.numpy() if hasattr(em_cpu, "numpy") else np.asarray(em_cpu)
     if arr.ndim != 2 or arr.shape[0] == 0:
         return []
@@ -455,9 +462,10 @@ def scan_ctc_profanity(
     top_logp = arr[np.arange(arr.shape[0]), top_ids]
     top_probs = np.exp(np.clip(top_logp, -20.0, 0.0))
 
-    # Build collapsed character stream with space separators on >= blank_gap_frames consecutive blanks
+    # Build collapsed character stream with space separators on >= blank_gap_frames consecutive blanks.
+    # Track sum_prob & frame_count per character so we gate on true frame-mean probability, not peak.
     chars: list[str] = []
-    char_frames: list[tuple[int, int, float]] = []  # (start_f, end_f, peak_prob)
+    char_frames: list[tuple[int, int, float, int]] = []  # (start_f, end_f, sum_prob, count)
     prev_id = 0
     blank_run = 0
 
@@ -469,16 +477,17 @@ def scan_ctc_profanity(
             continue
         if blank_run >= blank_gap_frames and chars and chars[-1] != " ":
             chars.append(" ")
-            char_frames.append((f_idx, f_idx, 1.0))
+            char_frames.append((f_idx, f_idx, 0.0, 0))
         blank_run = 0
+        p = float(top_probs[f_idx])
         if tid == prev_id and char_frames:
-            sf, _, pk = char_frames[-1]
-            char_frames[-1] = (sf, f_idx + 1, max(pk, float(top_probs[f_idx])))
+            sf, _, sp, cnt = char_frames[-1]
+            char_frames[-1] = (sf, f_idx + 1, sp + p, cnt + 1)
         else:
             ch = labels[tid] if tid < len(labels) else ""
             if ch and ch != "-" and ch != "*":
                 chars.append(ch)
-                char_frames.append((f_idx, f_idx + 1, float(top_probs[f_idx])))
+                char_frames.append((f_idx, f_idx + 1, p, 1))
         prev_id = tid
 
     if not chars:
@@ -490,10 +499,12 @@ def scan_ctc_profanity(
     for pat, canonical in _CTC_PROFANITY_PATTERNS:
         for m in pat.finditer(decoded):
             c0, c1 = m.start(), m.end()
-            seg_frames = char_frames[c0:c1]
+            seg_frames = [cf for cf in char_frames[c0:c1] if cf[3] > 0]
             if not seg_frames:
                 continue
-            mean_p = sum(p for _, _, p in seg_frames) / len(seg_frames)
+            tot_p = sum(sp for _, _, sp, _ in seg_frames)
+            tot_cnt = sum(cnt for _, _, _, cnt in seg_frames)
+            mean_p = tot_p / max(1, tot_cnt)
             if mean_p < min_mean_prob:
                 continue
             ws = round(chunk_s + seg_frames[0][0] * ratio, 3)
@@ -513,10 +524,11 @@ def _apply_ctc_profanity_hits(
     ctc_hits: list[WordDto],
     word_scores: list[float],
     *,
-    low_score_threshold: float = 0.60,
-    confusable_score_threshold: float = 0.85,
+    segments: Optional[list[SegmentDto]] = None,
+    low_score_threshold: float = 0.48,
+    confusable_score_threshold: float = 0.58,
 ) -> int:
-    """Splices corroborated CTC profanity hits into `words` (gaps, low-score words, or confusables)."""
+    """Splices corroborated CTC profanity hits into `words` and keeps `segments` & `word_scores` in sync."""
     if not ctc_hits:
         return 0
 
@@ -530,19 +542,17 @@ def _apply_ctc_profanity_hits(
 
     for hit in sorted(ctc_hits, key=lambda w: w.start):
         mid = 0.5 * (hit.start + hit.end)
-        # Skip if profanity is already present nearby
-        if any(_is_prof(w.text) and abs(0.5 * (w.start + w.end) - mid) <= 0.45 for w in words):
+        # Skip if the same/nearby profanity word is already present within 0.25s
+        if any(_is_prof(w.text) and abs(0.5 * (w.start + w.end) - mid) <= 0.25 for w in words):
             continue
-        if any(abs(0.5 * (w.start + w.end) - mid) <= 0.45 for w in additions):
+        if any(abs(0.5 * (w.start + w.end) - mid) <= 0.25 for w in additions):
             continue
 
-        # Check if hit overlaps an existing word
         overlapping = [
             i for i, w in enumerate(words)
             if not (hit.end <= w.start + 0.02 or hit.start >= w.end - 0.02)
         ]
         if not overlapping:
-            # Clean gap (dropped word like "What the [fuck?]" or crosstalk "I fucking hate YouTube")
             additions.append(hit)
             recovered += 1
         elif len(overlapping) == 1:
@@ -554,13 +564,41 @@ def _apply_ctc_profanity_hits(
                 replaced[idx] = hit
                 recovered += 1
 
-    for idx, new_w in replaced.items():
-        words[idx] = new_w
-    if additions:
-        words.extend(additions)
-        words.sort(key=lambda w: (w.start, w.end))
-        for i in range(len(words) - 1):
-            if words[i + 1].start > words[i].start and words[i].end > words[i + 1].start:
-                words[i].end = words[i + 1].start
+    if not replaced and not additions:
+        return 0
+
+    # Pair words with their scores so sorting keeps word_scores aligned with words
+    paired: list[tuple[WordDto, float]] = [
+        (replaced.get(i, words[i]), 0.85 if i in replaced else (word_scores[i] if i < len(word_scores) else -1.0))
+        for i in range(len(words))
+    ]
+    for add_w in additions:
+        paired.append((add_w, 0.85))
+
+    paired.sort(key=lambda item: (item[0].start, item[0].end))
+    words[:] = [item[0] for item in paired]
+    if len(word_scores) == len(paired) - len(additions):
+        word_scores[:] = [item[1] for item in paired]
+    for i in range(len(words) - 1):
+        if words[i + 1].start > words[i].start and words[i].end > words[i + 1].start:
+            words[i].end = words[i + 1].start
+
+    # Keep segments (nWords, text, start, end) synchronized with updated words
+    if segments:
+        seg_buckets: list[list[WordDto]] = [[] for _ in segments]
+        seg_idx = 0
+        n_segs = len(segments)
+        for w in words:
+            w_mid = 0.5 * (w.start + w.end)
+            while seg_idx + 1 < n_segs and w_mid >= 0.5 * (segments[seg_idx].end + segments[seg_idx + 1].start):
+                seg_idx += 1
+            seg_buckets[seg_idx].append(w)
+        for seg, bucket in zip(segments, seg_buckets):
+            seg.nWords = len(bucket)
+            if bucket:
+                seg.start = bucket[0].start
+                seg.end = bucket[-1].end
+                seg.text = " ".join(bw.text.strip() for bw in bucket if bw.text.strip())
+
     return recovered
 

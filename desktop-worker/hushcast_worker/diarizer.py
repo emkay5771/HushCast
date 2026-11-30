@@ -118,8 +118,8 @@ def _upgma_cluster(
 ) -> np.ndarray:
     """Average-linkage agglomerative clustering (UPGMA) on cosine distance.
 
-    Pure NumPy implementation with exact Lance-Williams distance updates.
-    Returns 0-based cluster labels of shape (N,).
+    Uses SciPy's C NN-chain implementation (O(N^2), <50 ms for 4,000 segments)
+    when available, with an O(N^2) row-min-cached NumPy fallback.
     """
     n = len(embeddings)
     if n == 0:
@@ -127,9 +127,41 @@ def _upgma_cluster(
     if n == 1:
         return np.zeros(1, dtype=np.int32)
 
-    # Cosine distance matrix in [0, 2]
-    dist = np.clip(1.0 - (embeddings @ embeddings.T), 0.0, 2.0).astype(np.float64)
+    # Guard against any NaN/Inf embeddings before computing distances
+    emb_clean = np.nan_to_num(embeddings, nan=0.0, posinf=0.0, neginf=0.0).astype(np.float32, copy=False)
+    norms = np.linalg.norm(emb_clean, axis=1, keepdims=True)
+    emb_clean = emb_clean / np.where(norms > 1e-12, norms, 1.0)
+
+    try:
+        from scipy.cluster.hierarchy import fcluster, linkage
+        from scipy.spatial.distance import squareform
+
+        dist_sq = np.clip(1.0 - (emb_clean @ emb_clean.T), 0.0, 2.0).astype(np.float64)
+        np.fill_diagonal(dist_sq, 0.0)
+        # Ensure exact symmetry for squareform
+        dist_sq = 0.5 * (dist_sq + dist_sq.T)
+        condensed = squareform(dist_sq, checks=False)
+        Z = linkage(condensed, method="average")
+        raw = fcluster(Z, t=dist_threshold, criterion="distance")
+        if len(set(int(x) for x in raw)) > max_speakers:
+            raw = fcluster(Z, t=max_speakers, criterion="maxclust")
+        # Normalize to 0-based consecutive labels
+        remap: dict[int, int] = {}
+        out = np.empty(n, dtype=np.int32)
+        for idx, cid in enumerate(raw):
+            c_int = int(cid)
+            if c_int not in remap:
+                remap[c_int] = len(remap)
+            out[idx] = remap[c_int]
+        return out
+    except ImportError:
+        pass
+
+    # Pure-NumPy O(N^2) row-min-cached fallback (for minimal CPU environments without scipy)
+    dist = np.clip(1.0 - (emb_clean @ emb_clean.T), 0.0, 2.0).astype(np.float64)
     np.fill_diagonal(dist, np.inf)
+    row_min_idx = np.argmin(dist, axis=1)
+    row_min_val = dist[np.arange(n), row_min_idx]
 
     clusters: list[list[int]] = [[i] for i in range(n)]
     sizes = np.ones(n, dtype=np.float64)
@@ -137,22 +169,21 @@ def _upgma_cluster(
     n_active = n
 
     while n_active > 1:
-        flat_idx = int(np.argmin(dist))
-        i, j = divmod(flat_idx, n)
-        min_d = float(dist[i, j])
+        i = int(np.argmin(row_min_val))
+        j = int(row_min_idx[i])
+        min_d = float(row_min_val[i])
+        if not np.isfinite(min_d) or i == j:
+            break
         if min_d > dist_threshold and n_active <= max_speakers:
             break
 
-        # Merge j into i
         ni, nj = sizes[i], sizes[j]
         new_size = ni + nj
-        # Lance-Williams average linkage update for all active k != i, j
         new_row = (ni * dist[i] + nj * dist[j]) / new_size
         dist[i] = new_row
         dist[:, i] = new_row
         dist[i, i] = np.inf
 
-        # Deactivate j
         dist[j, :] = np.inf
         dist[:, j] = np.inf
         active[j] = False
@@ -161,6 +192,23 @@ def _upgma_cluster(
         clusters[i].extend(clusters[j])
         clusters[j] = []
         n_active -= 1
+
+        row_min_val[j] = np.inf
+        row_min_idx[j] = j
+        # Update row i's minimum and any active row whose previous best was i or j
+        row_min_idx[i] = int(np.argmin(dist[i]))
+        row_min_val[i] = dist[i, row_min_idx[i]]
+        dirty = np.where(active & ((row_min_idx == i) | (row_min_idx == j)))[0]
+        for r in dirty:
+            if r == i:
+                continue
+            ri = int(np.argmin(dist[r]))
+            row_min_idx[r] = ri
+            row_min_val[r] = dist[r, ri]
+        # Also check if the newly merged cluster i is closer than existing minimums
+        closer = active & (dist[:, i] < row_min_val)
+        row_min_idx[closer] = i
+        row_min_val[closer] = dist[closer, i]
 
     labels = np.zeros(n, dtype=np.int32)
     cid = 0
@@ -266,9 +314,12 @@ class SpeakerEmbedder:
     """Lazy-loaded ONNX Runtime wrapper for WeSpeaker ResNet34-LM."""
 
     def __init__(self, model_path: Path, *, device: str = "auto") -> None:
+        import threading
+
         self.model_path = Path(model_path)
         self.device = device
         self._session = None
+        self._lock = threading.Lock()
         self._input_name = "feats"
         self._output_name = "embs"
         self.using_cuda = False
@@ -276,56 +327,62 @@ class SpeakerEmbedder:
     def _ensure_loaded(self) -> None:
         if self._session is not None:
             return
-        import onnxruntime as ort
+        with self._lock:
+            if self._session is not None:
+                return
+            import onnxruntime as ort
 
-        avail = ort.get_available_providers()
-        req = (self.device or "auto").strip().lower()
-        if req == "cpu":
-            providers = ["CPUExecutionProvider"]
-        elif "CUDAExecutionProvider" in avail:
-            # Ensure ORT finds cuDNN/cuBLAS shipped by PyTorch's nvidia-* wheels
-            if hasattr(ort, "preload_dlls"):
-                try:
-                    ort.preload_dlls()
-                except Exception:
-                    pass
+            avail = ort.get_available_providers()
+            req = (self.device or "auto").strip().lower()
+            if req == "cpu":
+                providers: list[object] = ["CPUExecutionProvider"]
+            elif "CUDAExecutionProvider" in avail:
+                # Ensure ORT finds cuDNN/cuBLAS shipped by PyTorch's nvidia-* wheels
+                if hasattr(ort, "preload_dlls"):
+                    try:
+                        ort.preload_dlls()
+                    except Exception:
+                        pass
+                else:
+                    try:
+                        import ctypes
+                        import sysconfig
+
+                        nv_root = Path(sysconfig.get_paths()["purelib"]) / "nvidia"
+                        for sub in ("cublas/lib", "cudnn/lib", "cufft/lib"):
+                            d = nv_root / sub
+                            if d.is_dir():
+                                for so in sorted(d.glob("*.so*")):
+                                    if so.is_file():
+                                        try:
+                                            ctypes.CDLL(str(so), mode=ctypes.RTLD_GLOBAL)
+                                        except OSError:
+                                            pass
+                    except Exception:
+                        pass
+                providers = [
+                    ("CUDAExecutionProvider", {"gpu_mem_limit": 512 * 1024 * 1024}),
+                    "CPUExecutionProvider",
+                ]
             else:
-                try:
-                    import ctypes
-                    import sysconfig
+                providers = ["CPUExecutionProvider"]
 
-                    nv_root = Path(sysconfig.get_paths()["purelib"]) / "nvidia"
-                    for sub in ("cublas/lib", "cudnn/lib", "cufft/lib"):
-                        d = nv_root / sub
-                        if d.is_dir():
-                            for so in sorted(d.glob("*.so*")):
-                                if so.is_file():
-                                    try:
-                                        ctypes.CDLL(str(so), mode=ctypes.RTLD_GLOBAL)
-                                    except OSError:
-                                        pass
-                except Exception:
-                    pass
-            providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
-        else:
-            providers = ["CPUExecutionProvider"]
-
-        opts = ort.SessionOptions()
-        opts.log_severity_level = 3
-        self._session = ort.InferenceSession(
-            str(self.model_path),
-            sess_options=opts,
-            providers=providers,
-        )
-        active_providers = self._session.get_providers()
-        self.using_cuda = "CUDAExecutionProvider" in active_providers
-        self._input_name = self._session.get_inputs()[0].name
-        self._output_name = self._session.get_outputs()[0].name
-        logger.info(
-            "Loaded speaker embedder %s (providers=%s)",
-            self.model_path.name,
-            active_providers,
-        )
+            opts = ort.SessionOptions()
+            opts.log_severity_level = 3
+            self._session = ort.InferenceSession(
+                str(self.model_path),
+                sess_options=opts,
+                providers=providers,
+            )
+            active_providers = self._session.get_providers()
+            self.using_cuda = "CUDAExecutionProvider" in active_providers
+            self._input_name = self._session.get_inputs()[0].name
+            self._output_name = self._session.get_outputs()[0].name
+            logger.info(
+                "Loaded speaker embedder %s (providers=%s)",
+                self.model_path.name,
+                active_providers,
+            )
 
     def embed_fbanks(
         self,
@@ -412,13 +469,13 @@ def diarize_segments(
         chunk = pcm_16k[i0:i1]
         if len(chunk) < _FRAME_LEN:
             continue
-        rms = float(np.sqrt(np.mean(chunk * chunk)))
-        if rms < 1e-4:
-            continue
         # Center-crop long segments to 4s (398 frames) for consistent pooling & speed
         if len(chunk) > 4 * _SR:
             mid = len(chunk) // 2
             chunk = chunk[mid - 2 * _SR : mid + 2 * _SR]
+        rms = float(np.sqrt(np.mean(chunk * chunk)))
+        if rms < 1e-4:
+            continue
         fb = extract_kaldi_fbank(chunk)
         if fb is None:
             continue

@@ -468,10 +468,10 @@ class PlaybackService : MediaLibraryService() {
         scope.launch {
             downloadedEpisodeEvents.collect { downloadedId ->
                 carCommands?.listsChanged()
-                val bundle = withContext(Dispatchers.IO) {
-                    db.podcastEpisodes().getSyncNullable(downloadedId)
+                val (bundle, localItem) = withContext(Dispatchers.IO) {
+                    val b = db.podcastEpisodes().getSyncNullable(downloadedId) ?: return@withContext null
+                    b to b.createMediaItem(this@PlaybackService)
                 } ?: return@collect
-                val localItem = bundle.createMediaItem(this@PlaybackService)
 
                 val p = mediaSession?.player
                 if (p != null) {
@@ -488,10 +488,24 @@ class PlaybackService : MediaLibraryService() {
                                 // bleeps stay in sync with the audio timeline.
                                 val posMs = p.currentPosition.coerceAtLeast(0L)
                                 val wasPlaying = p.playWhenReady
-                                p.replaceMediaItem(i, localItem)
-                                p.seekTo(i, posMs)
-                                p.prepare()
-                                p.playWhenReady = wasPlaying
+                                val wasActive = p.playbackState == Player.STATE_READY ||
+                                    p.playbackState == Player.STATE_BUFFERING ||
+                                    wasPlaying
+                                swappingToLocalEpisodeId = downloadedId
+                                try {
+                                    p.replaceMediaItem(i, localItem)
+                                    p.seekTo(i, posMs)
+                                    if (wasActive) {
+                                        p.prepare()
+                                    }
+                                    p.playWhenReady = wasPlaying
+                                    if (sleepTimerMode == SleepTimerModes.END_OF_CHAPTER && sleepTimerEndPositionMs > 0L) {
+                                        sleepTimerChapterMessage?.let { runCatching { it.cancel() } }
+                                        armChapterEndMessage(sleepTimerEndPositionMs)
+                                    }
+                                } finally {
+                                    swappingToLocalEpisodeId = null
+                                }
                             } else {
                                 p.replaceMediaItem(i, localItem)
                             }
@@ -537,6 +551,8 @@ class PlaybackService : MediaLibraryService() {
     }
 
     private var loadHushCastJob: Job? = null
+    @Volatile
+    private var swappingToLocalEpisodeId: String? = null
     private val activeEpisodeIdFlow = MutableStateFlow<String?>(null)
 
     /** The playing item, for the speed observer (I7).  A new episode re-applies its speed. */
@@ -1020,12 +1036,16 @@ class PlaybackService : MediaLibraryService() {
     private fun registerPlayStateListener() {
         mediaSession?.player?.addListener(object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                currentPlayerEpisodeId = mediaItem?.getEpisodeId()
+                val epId = mediaItem?.getEpisodeId()
+                val isLocalSwap = swappingToLocalEpisodeId != null && epId == swappingToLocalEpisodeId
+                currentPlayerEpisodeId = epId
                 PlaybackStatePrefs.saveLastPlayingEpisodeId(this@PlaybackService, currentPlayerEpisodeId)
                 persistQueueFromPlayer()
-                HushCastEngineBridge.clearPendingUndo()
-                speedItemKey.value = SpeedItemKey(mediaItem?.getOrigin(), mediaItem?.getEpisodeId())
-                onEpisodeStarted(mediaItem)
+                if (!isLocalSwap) {
+                    HushCastEngineBridge.clearPendingUndo()
+                    speedItemKey.value = SpeedItemKey(mediaItem?.getOrigin(), epId)
+                    onEpisodeStarted(mediaItem)
+                }
                 mediaSession?.let { session ->
                     onUpdateNotification(session, session.player.playWhenReady)
                 }
@@ -1044,7 +1064,10 @@ class PlaybackService : MediaLibraryService() {
                 reason: Int
             ) {
                 val prevItem = oldPosition.mediaItem
-                if (prevItem != null && prevItem != newPosition.mediaItem) {
+                val isLocalSwap = swappingToLocalEpisodeId != null &&
+                    prevItem?.getEpisodeId() == swappingToLocalEpisodeId &&
+                    newPosition.mediaItem?.getEpisodeId() == swappingToLocalEpisodeId
+                if (!isLocalSwap && prevItem != null && prevItem != newPosition.mediaItem) {
                     val prevOrigin = prevItem.getOrigin()
                     val prevEpisodeId = prevItem.getEpisodeId()
                     val prevAudioUrl = prevItem.getAudioUrl()
@@ -1279,6 +1302,9 @@ class PlaybackService : MediaLibraryService() {
                 }
             }
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (swappingToLocalEpisodeId != null && mediaItem?.getEpisodeId() == swappingToLocalEpisodeId) {
+                    return
+                }
                 stopSleepTimer()
             }
         }
@@ -1296,6 +1322,9 @@ class PlaybackService : MediaLibraryService() {
         // another episode cancels it (the message is tied to the item it was created on).
         val listener = object : Player.Listener {
             override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                if (swappingToLocalEpisodeId != null && mediaItem?.getEpisodeId() == swappingToLocalEpisodeId) {
+                    return
+                }
                 stopSleepTimer()
             }
 

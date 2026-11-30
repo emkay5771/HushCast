@@ -554,6 +554,7 @@ class PodcastEpisodeDownloadWork(
                 }
 
                 val earlyAudioPct = java.util.concurrent.atomic.AtomicInteger(0)
+                val serverReady = java.util.concurrent.atomic.AtomicBoolean(false)
 
                 fun formatEtaShort(etaSec: Int?): String? {
                     val s = etaSec ?: return null
@@ -587,7 +588,15 @@ class PodcastEpisodeDownloadWork(
                                         destFile = destFile
                                     ) { received, total ->
                                         if (total > 0L) {
-                                            earlyAudioPct.set(((received * 100L) / total).toInt().coerceIn(0, 100))
+                                            val dlPct = ((received * 100L) / total).toInt().coerceIn(0, 100)
+                                            earlyAudioPct.set(dlPct)
+                                            if (serverReady.get()) {
+                                                val postReadyPct = maxOf(highestPct, 88 + (dlPct * 7) / 100).coerceIn(88, 95)
+                                                highestPct = postReadyPct
+                                                launch {
+                                                    publishStage(postReadyPct, "Finishing audio download ($dlPct%)…")
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -628,12 +637,14 @@ class PodcastEpisodeDownloadWork(
                     publishStage(unifiedPct, friendlyStage)
                 }
                 queueTicker?.cancel()
+                serverReady.set(true)
                 val sha256 = ready.fileSha256 ?: return@coroutineScope false
                 Log.i("HushCastDesktop", "Job ${trackedJobId ?: job.jobId} READY ep=$episodeId sha=${sha256.take(12)}")
 
                 val earlyPulledOk = if (earlyAudioSha == sha256 && earlyAudioDeferred != null) {
                     if (!earlyAudioDeferred!!.isCompleted) {
-                        publishStage(maxOf(highestPct, 88), "Finishing audio download…")
+                        val dlPct = earlyAudioPct.get()
+                        publishStage(maxOf(highestPct, 88 + (dlPct * 7) / 100), "Finishing audio download ($dlPct%)…")
                     }
                     runCatching { earlyAudioDeferred!!.await() }.getOrDefault(false)
                 } else {

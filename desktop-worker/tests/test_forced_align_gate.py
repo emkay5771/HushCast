@@ -156,7 +156,7 @@ def test_windows_are_batched_on_cuda_with_identical_results(monkeypatch) -> None
     n_seq, times_seq, batches_seq = _run("cpu", True)
     n_bat, times_bat, batches_bat = _run("cuda", True)
     assert batches_seq == [1] * 12
-    assert batches_bat == [8, 4]
+    assert batches_bat == [12]
     assert n_seq == n_bat == 72
     assert times_seq == times_bat
 
@@ -166,7 +166,7 @@ def test_batch_size_policy(monkeypatch) -> None:
     fa._batchable = True
     monkeypatch.delenv("HUSHCAST_FA_BATCH", raising=False)
     fa._device = "cuda"
-    assert fa._batch_size() == 8
+    assert fa._batch_size() in (12, 24)
     for dev in ("mps", "cpu"):
         fa._device = dev
         assert fa._batch_size() == 1

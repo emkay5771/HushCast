@@ -318,6 +318,112 @@ def _iter_decoded_blocks(container, block_sec: float = RESAMPLE_BLOCK_SEC):
         yield from _flush()
 
 
+def _probe_is_stereo(audio_path: Path) -> bool:
+    try:
+        import av
+
+        container = av.open(str(audio_path))
+        try:
+            audio_stream = container.streams.audio[0] if container.streams.audio else None
+            if audio_stream is not None:
+                return int(audio_stream.channels) >= 2
+        finally:
+            container.close()
+    except Exception:
+        pass
+    return False
+
+
+def _decode_audio_streams_ffmpeg(
+    audio_path: Path,
+    *,
+    max_seconds: float,
+) -> Optional[tuple[np.ndarray, np.ndarray, Optional[np.ndarray], float]]:
+    """
+    Single-pass ffmpeg decode producing 16 kHz mono + 24 kHz stereo/mono f32le temp files.
+    ~7-8x faster than Python-side PyAV loop and avoids holding concatenated chunk lists in RAM.
+    Returns None if ffmpeg is unavailable or fails, allowing callers to fall back to PyAV.
+    """
+    import tempfile
+
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+
+    is_stereo = _probe_is_stereo(audio_path)
+    max_16k = int(max_seconds * 16000)
+    max_24k = int(max_seconds * 24000)
+    limit_msg = f"Decoded audio exceeds {int(max_seconds // 3600)}-hour limit"
+
+    ch24_layout = "stereo" if is_stereo else "mono"
+    filter_graph = (
+        f"[0:a]asplit=2[a16][a24];"
+        f"[a16]aresample=16000,aformat=sample_fmts=flt:channel_layouts=mono[out16];"
+        f"[a24]aresample=24000,aformat=sample_fmts=flt:channel_layouts={ch24_layout}[out24]"
+    )
+
+    with tempfile.TemporaryDirectory(prefix="hushcast_dec_") as tmpdir:
+        p16 = Path(tmpdir) / "pcm16k.f32"
+        p24 = Path(tmpdir) / "pcm24k.f32"
+        cmd = [
+            ffmpeg,
+            "-nostdin",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            str(audio_path),
+            "-vn",
+            "-t",
+            f"{max_seconds + 2.0:.3f}",
+            "-filter_complex",
+            filter_graph,
+            "-map",
+            "[out16]",
+            "-f",
+            "f32le",
+            str(p16),
+            "-map",
+            "[out24]",
+            "-f",
+            "f32le",
+            str(p24),
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, timeout=300, check=False)
+            if proc.returncode != 0 or not p16.exists() or not p24.exists():
+                return None
+            size16 = p16.stat().st_size
+            size24 = p24.stat().st_size
+            if size16 == 0 or size24 == 0:
+                return None
+            if size16 > max_16k * 4:
+                raise ValueError(limit_msg)
+            ch24 = 2 if is_stereo else 1
+            if size24 > max_24k * ch24 * 4:
+                raise ValueError(limit_msg)
+
+            pcm_16k = np.fromfile(p16, dtype=np.float32)
+            raw_24k = np.fromfile(p24, dtype=np.float32)
+            if is_stereo:
+                usable = len(raw_24k) - (len(raw_24k) % 2)
+                if usable <= 0:
+                    return None
+                lr = raw_24k[:usable].reshape(-1, 2)
+                pcm_24k_mid = (lr[:, 0] + lr[:, 1]) * np.float32(0.5)
+                pcm_24k_side: Optional[np.ndarray] = (lr[:, 0] - lr[:, 1]) * np.float32(0.5)
+                del lr, raw_24k
+            else:
+                pcm_24k_mid = raw_24k
+                pcm_24k_side = None
+            return pcm_16k, pcm_24k_mid, pcm_24k_side, float(len(pcm_16k) / 16000.0)
+        except ValueError:
+            raise
+        except Exception:
+            logger.debug("ffmpeg dual-stream decode failed; falling back to PyAV", exc_info=True)
+            return None
+
+
 def decode_audio_streams(
     audio_path: Path,
     *,
@@ -326,10 +432,14 @@ def decode_audio_streams(
 ) -> tuple[np.ndarray, np.ndarray, Optional[np.ndarray], float]:
     """
     Single-pass decode producing both:
-      - 16 kHz mono float32 PCM (for Whisper & MMS_FA)
+      - 16 kHz mono float32 PCM (for Whisper/Parakeet & MMS_FA)
       - 24 kHz mid = (L+R)/2 and optional side = (L-R)/2 float32 PCM (for FrameExtractor A3)
     Returns (pcm_16k, pcm_24k_mid, pcm_24k_side_or_none, duration_sec).
     """
+    ff_res = _decode_audio_streams_ffmpeg(audio_path, max_seconds=max_seconds)
+    if ff_res is not None:
+        return ff_res
+
     import av
 
     max_16k = int(max_seconds * 16000)

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Callable, Optional, Protocol
 
 from .ad_tagger import (
+    apply_ad_circuit_breakers,
     compute_segment_features,
     decode_ad_segments,
     extract_audio_frames,
@@ -648,6 +649,8 @@ class LocalMlBackend:
         return self.models_dir / "ggml-base.en-q5_1.bin"
 
     def whisper_model_name(self) -> str:
+        if self._should_use_parakeet("en"):
+            return self._parakeet.model_name
         return self.whisper_model.name
 
     def chat_model_path(self) -> Optional[Path]:
@@ -713,15 +716,20 @@ class LocalMlBackend:
         if duration_sec <= 0:
             return None
         accel = detect_accelerator()
-        default_rtf = 15.0 if accel == "cuda" else (8.0 if accel == "metal" else 1.5)
-        rtf = self._rtf_by_model.get(self.whisper_model.name, default_rtf)
+        if self._should_use_parakeet("en") and accel == "cuda":
+            default_rtf = 110.0
+        else:
+            default_rtf = 15.0 if accel == "cuda" else (8.0 if accel == "metal" else 1.5)
+        model_key = self.whisper_model_name()
+        rtf = self._rtf_by_model.get(model_key, default_rtf)
         return max(5, int(round(duration_sec / max(0.2, rtf))))
 
     def _record_rtf(self, duration_sec: float, elapsed_sec: float) -> None:
         if duration_sec > 5.0 and elapsed_sec > 0.5:
             rtf = duration_sec / elapsed_sec
-            prev = self._rtf_by_model.get(self.whisper_model.name)
-            self._rtf_by_model[self.whisper_model.name] = rtf if prev is None else (0.6 * prev + 0.4 * rtf)
+            model_key = self.whisper_model_name()
+            prev = self._rtf_by_model.get(model_key)
+            self._rtf_by_model[model_key] = rtf if prev is None else (0.6 * prev + 0.4 * rtf)
 
     def _should_use_parakeet(self, lang: str = "en") -> bool:
         engine = os.environ.get("HUSHCAST_ASR_ENGINE", "").strip().lower()
@@ -855,6 +863,7 @@ class LocalMlBackend:
         from llama_cpp import Llama
 
         ctx_sz = 4096 if (not self._low_mem and detect_accelerator() == "cuda") else 2048
+        n_threads = min(4, os.cpu_count() or 4)
         try:
             llm = Llama(
                 model_path=str(self.qwen_model),
@@ -864,6 +873,7 @@ class LocalMlBackend:
                 n_batch=ctx_sz,
                 n_ubatch=ctx_sz,
                 n_gpu_layers=-1,
+                n_threads=n_threads,
                 verbose=False,
             )
         except TypeError:
@@ -874,6 +884,7 @@ class LocalMlBackend:
                     pooling_type=3,
                     n_ctx=ctx_sz,
                     n_gpu_layers=-1,
+                    n_threads=n_threads,
                     verbose=False,
                 )
             except TypeError:
@@ -882,6 +893,7 @@ class LocalMlBackend:
                     embedding=True,
                     n_ctx=ctx_sz,
                     n_gpu_layers=-1,
+                    n_threads=n_threads,
                     verbose=False,
                 )
         self._embedding_llm = llm
@@ -1022,6 +1034,26 @@ class LocalMlBackend:
         import numpy as np
 
         sr = 16000
+        if self._should_use_parakeet(lang):
+            def _parakeet_clip(start_s: float, end_s: float) -> list[WordDto]:
+                s_idx = max(0, int(round(start_s * sr)))
+                e_idx = min(len(pcm_16k), int(round(end_s * sr)))
+                if e_idx - s_idx < sr // 2:
+                    return []
+                clip = np.ascontiguousarray(pcm_16k[s_idx:e_idx], dtype=np.float32)
+                clip_words, _ = self._parakeet.transcribe(clip, cancel_event=cancel_event)
+                return [
+                    WordDto(
+                        start=round(start_s + w.start, 3),
+                        end=round(start_s + w.end, 3),
+                        text=w.text.strip(),
+                    )
+                    for w in clip_words
+                    if w.text.strip()
+                ]
+
+            return _parakeet_clip
+
         if self._should_use_faster_whisper():
             decode = _make_fw_window_decoder(self._get_faster_whisper_pipeline().model, pcm_16k, lang, sr)
 
@@ -1513,6 +1545,9 @@ class LocalMlBackend:
                     frames = frames_future.result()
                 else:
                     frames = extract_audio_frames(pcm_24k_mid, sr=24000, side_pcm=pcm_24k_side) if len(pcm_24k_mid) > 0 else None
+                # Free 24 kHz stereo buffers (up to ~2.7 GB on 4h shows) once frames are extracted.
+                pcm_24k_mid = None
+                pcm_24k_side = None
                 feats = compute_segment_features(frames, segments, duration_sec=duration_sec)[None, :, :]
 
                 sess = self._get_ort_session()
@@ -1551,6 +1586,11 @@ class LocalMlBackend:
                                 episode_id,
                             )
                             ad_segments = merge_fingerprint_segments(ad_segments, fp_segments)
+                            ad_segments = apply_ad_circuit_breakers(
+                                ad_segments,
+                                duration_s=duration_sec,
+                                words=words,
+                            )
                         fingerprint_store.save(fp)
                     except Exception:
                         logger.warning("Cross-episode fingerprinting failed for %s", episode_id, exc_info=True)
@@ -1626,7 +1666,7 @@ class LocalMlBackend:
             adSegments=ad_segments,
             summary=summary,
             chapters=chapters,
-            whisperModel=self.whisper_model.name,
+            whisperModel=self._parakeet.model_name if self._should_use_parakeet(lang) else self.whisper_model.name,
             analysisDurationMs=elapsed_ms,
             workerAccelerator=detect_accelerator(),
             pipelineVersion=PIPELINE_VERSION,
@@ -1690,6 +1730,8 @@ class LocalMlBackend:
                     if len(pcm_24k_mid) > 0
                     else None
                 )
+                pcm_24k_mid = None
+                pcm_24k_side = None
                 feats = compute_segment_features(frames, segments, duration_sec=duration_sec)[None, :, :]
                 sess = self._get_ort_session()
                 probs = sess.run(None, {"emb": emb, "feats": feats})[0][0]
@@ -1720,6 +1762,11 @@ class LocalMlBackend:
                             fp_segments = find_repeated_segments(fp, refs)
                             if fp_segments:
                                 ad_segments = merge_fingerprint_segments(ad_segments, fp_segments)
+                                ad_segments = apply_ad_circuit_breakers(
+                                    ad_segments,
+                                    duration_s=duration_sec,
+                                    words=words,
+                                )
                     except Exception:
                         logger.warning("Reprocess fingerprinting failed for %s", existing_bundle.episodeId, exc_info=True)
 

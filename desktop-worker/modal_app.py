@@ -399,17 +399,17 @@ def setup_models() -> None:
 
 @app.cls(
     image=gpu_image,
-    gpu=["L4", "A10G", "T4"],
+    gpu=["L4", "T4"],
     cpu=4.0,
     memory=16384,
     volumes={str(DATA_DIR): volume},
     secrets=[modal.Secret.from_name("hushcast-token")],
     max_containers=2,
-    scaledown_window=60,
+    scaledown_window=30,
     timeout=1800,
 )
 class GpuWorker:
-    """Dedicated L4/A10G/T4 GPU worker (matching sm_89/sm_86/sm_75 CUDA builds) that warms up once per container."""
+    """Dedicated L4/T4 GPU worker (matching sm_89/sm_75 CUDA builds) that warms up once per container."""
 
     @modal.enter()
     def enter(self) -> None:
@@ -431,10 +431,16 @@ class GpuWorker:
         from hushcast_worker.storage import WorkerCache
 
         max_cache = int(os.environ.get("HUSHCAST_MAX_CACHE_BYTES", str(20 * 1024 * 1024 * 1024)))
-        self.cache = WorkerCache(CACHE_DIR, max_cache_bytes=max_cache, backfill_meta=True)
+        self.cache = WorkerCache(CACHE_DIR, max_cache_bytes=max_cache, backfill_meta=False)
         self.backend = LocalMlBackend(MODELS_DIR)
         hf_dir = MODELS_DIR / "hf"
         had_hf_cache = hf_dir.exists() and (any(hf_dir.rglob("*.nemo")) or any(hf_dir.rglob("*.onnx")))
+        if using_parakeet and had_hf_cache:
+            os.environ["HF_HUB_OFFLINE"] = "1"
+            os.environ.setdefault("HF_HUB_DISABLE_TELEMETRY", "1")
+            hub_constants = sys.modules.get("huggingface_hub.constants")
+            if hub_constants is not None:
+                hub_constants.HF_HUB_OFFLINE = True
         self.backend.warmup()
         if using_parakeet:
             if not had_hf_cache and hf_dir.exists():
@@ -443,7 +449,7 @@ class GpuWorker:
                 except Exception:
                     logging.getLogger("hushcast_worker.modal").warning("Volume commit after Parakeet download failed", exc_info=True)
             _use_local_faster_whisper()
-        gpu_name = "NVIDIA L4/A10G/T4"
+        gpu_name = "NVIDIA L4/T4"
         try:
             import torch
 
@@ -734,7 +740,6 @@ class GpuWorker:
 
             existing = None if req.force else self.cache.get_bundle(sha256)
             if existing is not None and existing.pipelineVersion >= PIPELINE_VERSION:
-                volume.commit()
                 _update_state(
                     force=True,
                     state=JobState.READY.value,
@@ -1013,14 +1018,14 @@ def fastapi_app():
             "createdAt": now,
             "heartbeatAt": now,
         }
+        await _dict_put_async(job_dict, job_id, initial)
         call = await _call_maybe_async(GpuWorker().run_job.spawn, job_id, req.model_dump())
         call_id = getattr(call, "object_id", None)
         if call_id:
             initial["callId"] = call_id
-            # Also under its own key: a warm GPU container can read the job entry before this
-            # handler writes it, which would drop callId from the GPU's copy of the state.
+            # Store callId under its own key so we never overwrite a warm GPU container's
+            # in-progress state back to QUEUED.
             await _dict_put_async(job_dict, f"call:{job_id}", call_id)
-        await _dict_put_async(job_dict, job_id, initial)
         return DesktopJobResponse(**initial)
 
     @web.get("/v1/jobs/{job_id}", response_model=DesktopJobResponse, response_model_exclude_none=True)
@@ -1053,7 +1058,7 @@ def fastapi_app():
             rev = int(data.get("rev", 0))
             if waitMs <= 0 or state in ("READY", "FAILED", "CANCELLED") or rev > sinceRev or time.monotonic() >= deadline:
                 return DesktopJobResponse(**data)
-            await asyncio.sleep(0.35)
+            await asyncio.sleep(0.75)
 
     @web.delete("/v1/jobs/{job_id}", response_model=DesktopJobResponse, response_model_exclude_none=True)
     async def cancel_job(job_id: str, _: None = Depends(_require_auth)) -> DesktopJobResponse:

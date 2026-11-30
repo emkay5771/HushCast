@@ -869,22 +869,36 @@ def refine_ad_boundaries(
     window_s: float = 1.5,
     min_gap_s: float = 0.12,
 ) -> list[AdSegmentDto]:
-    """Snaps ad start/end boundaries to nearby inter-word silence pauses."""
+    """Snaps ad start/end boundaries to nearby inter-word silence pauses without clipping editorial words or overlapping neighbors."""
     if not ads or not words:
         return list(ads)
     gaps = _word_gaps(words, duration_s=duration_s)
     if not gaps:
         return list(ads)
 
+    ordered = sorted(ads, key=lambda a: (a.startMs, a.endMs))
     out: list[AdSegmentDto] = []
-    for ad in ads:
+    for ad in ordered:
         start_s = ad.startMs / 1000.0
         end_s = ad.endMs / 1000.0
-        # For start_s, moving earlier (negative) expands outward; for end_s, moving later (positive) expands outward.
+        # Never expand outward across an editorial word: cap outward search to the nearest editorial word edge
+        prev_word_end = max((float(w.end) for w in words if float(w.end) <= start_s + 0.02), default=0.0)
+        next_word_start = min((float(w.start) for w in words if float(w.start) >= end_s - 0.02), default=duration_s or (end_s + window_s))
+
         new_start = _best_gap(gaps, start_s, window_s, min_gap_s, outward=-1.0)
         new_end = _best_gap(gaps, end_s, window_s, min_gap_s, outward=+1.0)
-        s_final = new_start if new_start is not None else start_s
-        e_final = new_end if new_end is not None else end_s
+        s_final = max(prev_word_end, new_start) if new_start is not None else start_s
+        e_final = min(next_word_start, new_end) if new_end is not None else end_s
+
+        # Prevent overlapping with the previous refined ad
+        if out and s_final < out[-1].endMs / 1000.0:
+            mid_s = 0.5 * (out[-1].endMs / 1000.0 + s_final)
+            if mid_s > out[-1].startMs / 1000.0 + 0.25 and e_final > mid_s + 0.25:
+                out[-1] = out[-1].model_copy(update={"endMs": int(round(mid_s * 1000.0))})
+                s_final = mid_s
+            else:
+                s_final = out[-1].endMs / 1000.0
+
         if e_final > s_final + 0.25:
             out.append(
                 ad.model_copy(
@@ -906,7 +920,7 @@ def bridge_adjacent_ads(
     max_gap_s: float = 2.0,
     max_silence_gap_s: float = 4.5,
 ) -> list[AdSegmentDto]:
-    """Merges back-to-back high-confidence sponsor ads separated by a tiny pause or silent bumper."""
+    """Merges back-to-back (or overlapping) high-confidence sponsor ads separated by a tiny pause or silent bumper."""
     if len(ads) < 2:
         return list(ads)
 
@@ -923,7 +937,7 @@ def bridge_adjacent_ads(
             and nxt.isHighConfidence
         )
         should_bridge = False
-        if same_high_sponsor and 0.0 <= gap_s <= max_gap_s:
+        if same_high_sponsor and gap_s <= max_gap_s:
             should_bridge = True
         elif same_high_sponsor and max_gap_s < gap_s <= max_silence_gap_s and frames is not None and frames.n > 0:
             f0 = max(0, int((prev.endMs / 1000.0) * 10.0))
@@ -962,8 +976,8 @@ def apply_ad_circuit_breakers(
     if not ads or duration_s < min_episode_s:
         return list(ads)
 
-    # Allow up to 8 min (or 15% of very long shows, capped at 12 min) for a single sponsor block (e.g. WAN Show).
-    max_single_ad_s = max(480.0, min(720.0, duration_s * 0.15))
+    # Scale single-ad cap proportionally on shorter shows (2 min floor, 20% of show, 12 min max for 3h+ shows like WAN Show).
+    max_single_ad_s = min(720.0, max(120.0, duration_s * 0.20))
 
     out: list[AdSegmentDto] = []
     for ad in ads:
@@ -973,9 +987,21 @@ def apply_ad_circuit_breakers(
         else:
             out.append(ad)
 
-    # Check total auto-skipped fraction across the episode; demote lowest-confidence spans first if > 35%.
+    # Compute unioned auto-skip seconds (avoids double-counting any overlapping spans)
     def _auto_skip_s(items: Sequence[AdSegmentDto]) -> float:
-        return sum(max(0, a.endMs - a.startMs) for a in items if a.isHighConfidence) / 1000.0
+        spans = sorted((a.startMs, a.endMs) for a in items if a.isHighConfidence and a.endMs > a.startMs)
+        if not spans:
+            return 0.0
+        total_ms = 0
+        cur_s, cur_e = spans[0]
+        for s, e in spans[1:]:
+            if s <= cur_e:
+                cur_e = max(cur_e, e)
+            else:
+                total_ms += cur_e - cur_s
+                cur_s, cur_e = s, e
+        total_ms += cur_e - cur_s
+        return total_ms / 1000.0
 
     if _auto_skip_s(out) > duration_s * max_auto_skip_frac:
         high_indices = sorted(
@@ -1000,7 +1026,8 @@ def postprocess_ad_segments(
     """Applies boundary refinement, back-to-back sponsor bridging, and safety circuit breakers."""
     if not ads:
         return []
-    refined = refine_ad_boundaries(ads, words, duration_s=duration_s)
+    eff_dur = duration_s if duration_s > 0 else (float(words[-1].end) if words else 0.0)
+    refined = refine_ad_boundaries(ads, words, duration_s=eff_dur)
     bridged = bridge_adjacent_ads(refined, frames=frames)
-    return apply_ad_circuit_breakers(bridged, duration_s=duration_s)
+    return apply_ad_circuit_breakers(bridged, duration_s=eff_dur)
 

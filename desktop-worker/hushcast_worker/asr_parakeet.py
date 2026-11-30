@@ -152,6 +152,16 @@ def tokens_to_words(
     return words
 
 
+def _norm_word_token(text: str) -> str:
+    return "".join(ch for ch in (text or "").lower() if ch.isalnum() or ch == "'")
+
+
+def _ensure_leading_space(w: WordDto, has_prev: bool) -> WordDto:
+    if has_prev and w.text and not w.text[0].isspace():
+        return WordDto(start=w.start, end=w.end, text=" " + w.text)
+    return w
+
+
 def merge_chunk_words(
     all_words: list[WordDto],
     chunk_words: list[WordDto],
@@ -161,19 +171,72 @@ def merge_chunk_words(
 ) -> None:
     """
     Merges `chunk_words` (already in absolute episode time) into `all_words`,
-    deduplicating the overlap window cleanly at the overlap midpoint.
+    using token-overlap alignment in the overlap window (falling back to the
+    overlap midpoint) and preserving leading whitespace at chunk seams.
     """
     if not chunk_words:
         return
     if chunk_start_s <= 0.0 or not all_words:
-        all_words.extend(chunk_words)
+        for w in chunk_words:
+            all_words.append(_ensure_leading_space(w, bool(all_words)))
         return
+
     cutoff = chunk_start_s + 0.5 * overlap_s
+    win_start = chunk_start_s - 0.5
+    win_end = chunk_start_s + overlap_s + 0.5
+
+    tail_start_idx = len(all_words)
+    while tail_start_idx > 0 and all_words[tail_start_idx - 1].start >= win_start:
+        tail_start_idx -= 1
+    tail = all_words[tail_start_idx:]
+
+    head_end_idx = 0
+    while head_end_idx < len(chunk_words) and chunk_words[head_end_idx].start <= win_end:
+        head_end_idx += 1
+    head = chunk_words[:head_end_idx]
+
+    tail_norm = [_norm_word_token(w.text) for w in tail]
+    head_norm = [_norm_word_token(w.text) for w in head]
+
+    best_match: Optional[tuple[int, int, int, float]] = None  # (match_len, -dist_to_cutoff, i, j)
+    for i, tn in enumerate(tail_norm):
+        if not tn:
+            continue
+        for j, hn in enumerate(head_norm):
+            if tn != hn:
+                continue
+            if abs(tail[i].start - head[j].start) > 0.65:
+                continue
+            L = 1
+            while (
+                i + L < len(tail_norm)
+                and j + L < len(head_norm)
+                and tail_norm[i + L]
+                and tail_norm[i + L] == head_norm[j + L]
+                and abs(tail[i + L].start - head[j + L].start) <= 0.65
+            ):
+                L += 1
+            mid_t = tail[i + L // 2].start
+            dist = abs(mid_t - cutoff)
+            # Require >=2 matching tokens, or 1 token with tight timestamp agreement near overlap
+            if L >= 2 or (abs(tail[i].start - head[j].start) <= 0.35 and dist <= max(0.5, 0.5 * overlap_s)):
+                cand = (L, -dist, i, j)
+                if best_match is None or cand[:2] > best_match[:2]:
+                    best_match = cand
+
+    if best_match is not None:
+        L, _, i, j = best_match
+        split_offset = L // 2
+        del all_words[tail_start_idx + i + split_offset :]
+        for w in chunk_words[j + split_offset :]:
+            all_words.append(_ensure_leading_space(w, bool(all_words)))
+        return
+
     while all_words and all_words[-1].start >= cutoff:
         all_words.pop()
     for w in chunk_words:
         if w.start >= cutoff:
-            all_words.append(w)
+            all_words.append(_ensure_leading_space(w, bool(all_words)))
 
 
 class ParakeetTranscriber:
@@ -230,7 +293,9 @@ class ParakeetTranscriber:
                 if torch.cuda.is_available():
                     cc = torch.cuda.get_device_capability(0)
                     vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
-                    dtype = torch.bfloat16 if cc[0] >= 8 else torch.float16
+                    # Ampere+ (cc >= 8) uses bf16 autocast; Turing/T4 (cc < 8) uses fp32 to avoid
+                    # FastConformer fp16 NaN overflow.
+                    dtype = torch.bfloat16 if cc[0] >= 8 else torch.float32
                     asr_model = asr_model.cuda()
                     self._nemo_dtype = dtype
                     env_bs = os.environ.get("HUSHCAST_PARAKEET_BATCH_SIZE", "").strip()
@@ -390,12 +455,13 @@ class ParakeetTranscriber:
         overlap_samples = max(0, min(chunk_samples // 4, int(round(overlap_sec * sr))))
         step_samples = max(sr, chunk_samples - overlap_samples)
 
-        chunks: list[tuple[float, int, np.ndarray]] = []
+        # Store only (pos, end) index ranges; slice contiguous float32 chunks lazily per batch
+        # to avoid duplicating 1+ GB of PCM upfront on 3-4h episodes.
+        chunk_ranges: list[tuple[int, int]] = []
         pos = 0
         while pos < total_samples:
             end = min(total_samples, pos + chunk_samples)
-            chunk = np.ascontiguousarray(pcm_16k[pos:end], dtype=np.float32)
-            chunks.append((pos / float(sr), end, chunk))
+            chunk_ranges.append((pos, end))
             if end >= total_samples:
                 break
             pos += step_samples
@@ -404,27 +470,47 @@ class ParakeetTranscriber:
         bs = max(1, int(self._nemo_batch_size))
         use_amp = torch.cuda.is_available() and self._nemo_dtype in (torch.bfloat16, torch.float16)
 
-        for b0 in range(0, len(chunks), bs):
-            if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("Job cancelled")
-            batch = chunks[b0 : b0 + bs]
-            arrays = [c[2] for c in batch]
-            ctx = torch.amp.autocast("cuda", dtype=self._nemo_dtype) if use_amp else contextlib.nullcontext()
-            with torch.inference_mode(), ctx:
-                hyps = self._model.transcribe(
-                    arrays,
-                    batch_size=len(arrays),
-                    timestamps=True,
-                    verbose=False,
-                )
-            # NeMo may return (hyps, ...) tuple in some versions
-            if isinstance(hyps, tuple):
-                hyps = hyps[0]
-            for (chunk_start_s, end_sample, arr), hyp in zip(batch, hyps):
-                c_words = self._nemo_hyp_to_words(hyp, chunk_start_s, len(arr) / float(sr))
-                merge_chunk_words(flat_words, c_words, chunk_start_s=chunk_start_s, overlap_s=overlap_sec)
-            if on_chunk_progress is not None:
-                on_chunk_progress(min(1.0, batch[-1][1] / float(total_samples)))
+        try:
+            b0 = 0
+            while b0 < len(chunk_ranges):
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError("Job cancelled")
+                batch_ranges = chunk_ranges[b0 : b0 + bs]
+                arrays = [
+                    np.ascontiguousarray(pcm_16k[s:e], dtype=np.float32)
+                    for s, e in batch_ranges
+                ]
+                ctx = torch.amp.autocast("cuda", dtype=self._nemo_dtype) if use_amp else contextlib.nullcontext()
+                try:
+                    with torch.inference_mode(), ctx:
+                        hyps = self._model.transcribe(
+                            arrays,
+                            batch_size=len(arrays),
+                            timestamps=True,
+                            verbose=False,
+                        )
+                except torch.cuda.OutOfMemoryError:
+                    if bs > 1:
+                        bs = max(1, bs // 2)
+                        logger.warning("Parakeet NeMo CUDA OOM; halving batch size to %d and retrying", bs)
+                        del arrays
+                        torch.cuda.empty_cache()
+                        continue
+                    raise
+                # NeMo may return (hyps, ...) tuple in some versions
+                if isinstance(hyps, tuple):
+                    hyps = hyps[0]
+                for (start_sample, end_sample), hyp in zip(batch_ranges, hyps):
+                    chunk_start_s = start_sample / float(sr)
+                    chunk_dur = (end_sample - start_sample) / float(sr)
+                    c_words = self._nemo_hyp_to_words(hyp, chunk_start_s, chunk_dur)
+                    merge_chunk_words(flat_words, c_words, chunk_start_s=chunk_start_s, overlap_s=overlap_sec)
+                if on_chunk_progress is not None:
+                    on_chunk_progress(min(1.0, batch_ranges[-1][1] / float(total_samples)))
+                b0 += len(batch_ranges)
+        finally:
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
 
         return flat_words
 

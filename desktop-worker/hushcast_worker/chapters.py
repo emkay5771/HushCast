@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import math
+import os
 import re
 import shutil
 import subprocess
@@ -27,6 +28,7 @@ def _get_chat_llm(chat_model_path: Path):
 
     key_path = str(chat_model_path)
     key_cls = id(Llama)
+    n_threads = min(4, os.cpu_count() or 4)
     with _CHAT_LLM_LOCK:
         if (
             _CACHED_CHAT_LLM is not None
@@ -40,6 +42,7 @@ def _get_chat_llm(chat_model_path: Path):
                     model_path=key_path,
                     n_ctx=4096,
                     n_gpu_layers=-1,
+                    n_threads=n_threads,
                     flash_attn=True,
                     verbose=False,
                 )
@@ -48,6 +51,7 @@ def _get_chat_llm(chat_model_path: Path):
                     model_path=key_path,
                     n_ctx=4096,
                     n_gpu_layers=-1,
+                    n_threads=n_threads,
                     verbose=False,
                 )
         except Exception:
@@ -56,6 +60,7 @@ def _get_chat_llm(chat_model_path: Path):
                 model_path=key_path,
                 n_ctx=4096,
                 n_gpu_layers=0,
+                n_threads=n_threads,
                 verbose=False,
             )
         _CACHED_CHAT_LLM = (key_path, key_cls, llm)

@@ -55,10 +55,12 @@ class PodcastEpisodeDownloadWorker(
         return try {
             ensureNotificationChannels(applicationContext)
 
+            val notifLock = Any()
             var lastTitle = ""
             var lastNotifPct = 0
             var lastNotifMs = 0L
             var lastNotifStage = ""
+            val isAnalysis = method != app.hushcast.automute.engine.DownloadAnalysisMethod.SKIP_ANALYSIS
             val worker = PodcastEpisodeDownloadWork(applicationContext, db)
             val isFinalAttempt = runAttemptCount >= 4
             val outcome = worker.doWork(
@@ -78,25 +80,29 @@ class PodcastEpisodeDownloadWorker(
                                 episodeId = episodeId,
                                 title = "Downloading episode…",
                                 sourceLabel = "Preparing download…",
-                                percent = 0
+                                percent = 0,
+                                isAnalysis = isAnalysis
                             )
                         )
                     }
                 }
             ) { title, sourceLabel, pct ->
-                if (title.isNotBlank()) lastTitle = title
-                val clampedPct = maxOf(lastNotifPct, pct.coerceIn(0, 100))
-                val now = System.currentTimeMillis()
-                val stageChanged = sourceLabel != lastNotifStage
-                if (!stageChanged && clampedPct == lastNotifPct) {
-                    return@doWork
+                val clampedPct = synchronized(notifLock) {
+                    if (title.isNotBlank()) lastTitle = title
+                    val nextPct = maxOf(lastNotifPct, pct.coerceIn(0, 100))
+                    val now = System.currentTimeMillis()
+                    val stageChanged = sourceLabel != lastNotifStage
+                    if (!stageChanged && nextPct == lastNotifPct) {
+                        return@doWork
+                    }
+                    if (now - lastNotifMs < 400L && !stageChanged && nextPct < 97) {
+                        return@doWork
+                    }
+                    lastNotifMs = now
+                    lastNotifPct = nextPct
+                    lastNotifStage = sourceLabel
+                    nextPct
                 }
-                if (now - lastNotifMs < 400L && !stageChanged && clampedPct < 97) {
-                    return@doWork
-                }
-                lastNotifMs = now
-                lastNotifPct = clampedPct
-                lastNotifStage = sourceLabel
                 runCatching {
                     setForegroundAsync(
                         createDownloadForegroundInfo(
@@ -104,7 +110,7 @@ class PodcastEpisodeDownloadWorker(
                             title = title,
                             sourceLabel = sourceLabel,
                             percent = clampedPct,
-                            isAnalysis = method != app.hushcast.automute.engine.DownloadAnalysisMethod.SKIP_ANALYSIS
+                            isAnalysis = isAnalysis
                         )
                     )
                 }
@@ -335,7 +341,7 @@ class PodcastEpisodeDownloadWorker(
     }
 
     companion object {
-        private const val DOWNLOAD_CHANNEL_ID = "episode_downloads"
+        private const val DOWNLOAD_CHANNEL_ID = "episode_downloads_live"
         private const val DOWNLOAD_COMPLETE_CHANNEL_ID = "episode_downloads_complete"
 
         @Volatile
@@ -347,13 +353,19 @@ class PodcastEpisodeDownloadWorker(
             synchronized(this) {
                 if (channelsCreated) return
                 val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                val downloadChannel = NotificationChannel(
+                    DOWNLOAD_CHANNEL_ID,
+                    "Episode Downloads & Analysis",
+                    // Android 16 (API 36) requires IMPORTANCE_DEFAULT+ to promote Live Activity
+                    // progress chips; silence sound/vibration so updates stay unobtrusive.
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    setSound(null, null)
+                    enableVibration(false)
+                }
                 manager.createNotificationChannels(
                     listOf(
-                        NotificationChannel(
-                            DOWNLOAD_CHANNEL_ID,
-                            "Episode Downloads",
-                            NotificationManager.IMPORTANCE_LOW
-                        ),
+                        downloadChannel,
                         NotificationChannel(
                             DOWNLOAD_COMPLETE_CHANNEL_ID,
                             "Completed Episode Downloads",
