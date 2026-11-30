@@ -290,6 +290,18 @@ class ParakeetTranscriber:
                 logging.getLogger("nemo_logger").setLevel(logging.WARNING)
                 asr_model = nemo_asr.models.ASRModel.from_pretrained(model_name=model_id)
                 asr_model.eval()
+                # Disable TDT CUDA graph decoder: CUDA graphs captured during job 1 collide with
+                # llama.cpp / onnxruntime-gpu allocations and crash job 2 with illegal memory access.
+                try:
+                    from omegaconf import open_dict
+
+                    dec_cfg = asr_model.cfg.decoding
+                    with open_dict(dec_cfg):
+                        if "greedy" in dec_cfg and dec_cfg.greedy is not None:
+                            dec_cfg.greedy.use_cuda_graph_decoder = False
+                    asr_model.change_decoding_strategy(dec_cfg)
+                except Exception:
+                    logger.debug("Could not disable NeMo CUDA graph decoder", exc_info=True)
                 if torch.cuda.is_available():
                     cc = torch.cuda.get_device_capability(0)
                     vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
