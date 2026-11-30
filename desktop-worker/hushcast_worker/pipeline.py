@@ -23,11 +23,18 @@ from .asr_parakeet import ParakeetTranscriber, is_parakeet_language
 from .audio import (
     assign_speakers,
     decode_audio_16k_mono,
+    decode_audio_24k_mid_side,
     decode_audio_streams,
     validate_fetch_url,
 )
 from .chapters import generate_chapters_and_summary, release_chat_llm
-from .diarizer import SPEAKER_MODEL_FILENAME, SpeakerEmbedder, diarize_segments
+from .diarizer import (
+    SPEAKER_MODEL_FILENAME,
+    SpeakerEmbedder,
+    diarize_segments,
+    finish_diarization,
+    prepare_diarization_fbanks,
+)
 from .fingerprint import (
     FingerprintStore,
     compute_fingerprint,
@@ -1226,7 +1233,7 @@ class LocalMlBackend:
         on_progress(JobState.TRANSCRIBING, 25, f"Decoding audio for {self.whisper_model.name}")
 
         t_dec = time.monotonic()
-        pcm_16k, pcm_24k_mid, pcm_24k_side, duration_sec = decode_audio_streams(audio_path)
+        pcm_16k, duration_sec = decode_audio_16k_mono(audio_path)
         decode_s = time.monotonic() - t_dec
         asr_s = 0.0
         align_s = 0.0
@@ -1238,21 +1245,28 @@ class LocalMlBackend:
         if cancel_event is not None and cancel_event.is_set():
             raise RuntimeError("Job cancelled")
 
-        # Overlap CPU-bound 24 kHz frame extraction & 16 kHz fingerprinting with ASR, alignment,
-        # and embedding (including when feed transcripts are used or MMS_FA is unavailable).
+        # Overlap CPU-bound 24 kHz decode + frame extraction & 16 kHz fingerprinting with GPU ASR,
+        # alignment, and embedding. Decoding 24 kHz inside the background worker also drops the
+        # 24 kHz buffers (~1-2.7 GB on long shows) immediately after frame extraction.
         frames_future = None
         fp_future = None
         diarize_future = None
+        fbank_future = None
         cpu_pool = None
-        if len(pcm_24k_mid) > 0 or len(pcm_16k) > 0:
+        if len(pcm_16k) > 0:
             from concurrent.futures import ThreadPoolExecutor
 
+            def _decode_and_extract_frames(path: Path):
+                mid, side = decode_audio_24k_mid_side(path)
+                if len(mid) == 0:
+                    return None
+                res = extract_audio_frames(mid, sr=24000, side_pcm=side)
+                del mid, side
+                return res
+
             cpu_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="hc-cpu")
-            if len(pcm_24k_mid) > 0:
-                frames_future = cpu_pool.submit(
-                    extract_audio_frames, pcm_24k_mid, sr=24000, side_pcm=pcm_24k_side
-                )
-            if fingerprint_store is not None and len(pcm_16k) > 0:
+            frames_future = cpu_pool.submit(_decode_and_extract_frames, audio_path)
+            if fingerprint_store is not None:
                 podcast_key = normalize_podcast_key(podcast_origin, podcast_title)
                 fp_future = cpu_pool.submit(
                     compute_fingerprint,
@@ -1491,9 +1505,13 @@ class LocalMlBackend:
                 raise RuntimeError("Job cancelled")
 
             t_diar_submit = time.monotonic()
+            speaker_embedder = None
             if segments and len(pcm_16k) > 0:
                 speaker_embedder = self._get_speaker_embedder()
-                if speaker_embedder is not None:
+                if speaker_embedder is not None and cpu_pool is not None:
+                    # Overlap CPU Kaldi fbank extraction (~2-3s) with GPU Qwen3 segment embedding.
+                    fbank_future = cpu_pool.submit(prepare_diarization_fbanks, pcm_16k, segments)
+                elif speaker_embedder is not None:
                     on_progress(JobState.TRANSCRIBING, 63, f"Identifying speakers across {len(segments)} segments")
                     try:
                         n_spk = diarize_segments(pcm_16k, segments, speaker_embedder)
@@ -1529,7 +1547,24 @@ class LocalMlBackend:
                 embed_s = time.monotonic() - t_emb
                 emb = emb_2d[None, :, :]
 
-                if diarize_future is not None:
+                if fbank_future is not None and speaker_embedder is not None:
+                    t_diar_gpu = time.monotonic()
+                    try:
+                        prepped = fbank_future.result()
+                        fbank_future = None
+                        n_spk = finish_diarization(segments, prepped, speaker_embedder)
+                        diarize_s = time.monotonic() - t_diar_gpu
+                        logger.info(
+                            "Neural speaker diarization found %d speaker(s) across %d segments in %.2fs (overlapped fbank)",
+                            n_spk,
+                            len(segments),
+                            diarize_s,
+                        )
+                    except Exception:
+                        logger.warning("Neural speaker diarization failed; falling back to MFCC K-means", exc_info=True)
+                        assign_speakers(pcm_16k, segments)
+                        diarize_s = time.monotonic() - t_diar_gpu
+                elif diarize_future is not None:
                     t_diar_wait = time.monotonic()
                     diarize_future.result()
                     diarize_s = time.monotonic() - t_diar_wait
@@ -1541,13 +1576,7 @@ class LocalMlBackend:
                     f"Embedded {len(texts)} segments in {embed_s:.1f}s • Detecting ads",
                 )
                 t_ad = time.monotonic()
-                if frames_future is not None:
-                    frames = frames_future.result()
-                else:
-                    frames = extract_audio_frames(pcm_24k_mid, sr=24000, side_pcm=pcm_24k_side) if len(pcm_24k_mid) > 0 else None
-                # Free 24 kHz stereo buffers (up to ~2.7 GB on 4h shows) once frames are extracted.
-                pcm_24k_mid = None
-                pcm_24k_side = None
+                frames = frames_future.result() if frames_future is not None else None
                 feats = compute_segment_features(frames, segments, duration_sec=duration_sec)[None, :, :]
 
                 sess = self._get_ort_session()

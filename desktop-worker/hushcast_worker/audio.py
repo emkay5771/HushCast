@@ -424,6 +424,30 @@ def _decode_audio_streams_ffmpeg(
             return None
 
 
+def decode_audio_24k_mid_side(
+    audio_path: Path,
+    *,
+    max_seconds: float = MAX_DECODED_SECONDS,
+) -> tuple[np.ndarray, Optional[np.ndarray]]:
+    """
+    Decodes audio_path to 24 kHz mid = (L+R)/2 and optional side = (L-R)/2 float32 PCM
+    for FrameExtractor A3. Uses ffmpeg pipe/shm fast path with PyAV fallback.
+    """
+    is_stereo = _probe_is_stereo(audio_path)
+    ch = 2 if is_stereo else 1
+    pcm_ff = _decode_ffmpeg_f32le(audio_path, sample_rate=24000, channels=ch, max_seconds=max_seconds)
+    if pcm_ff is not None and len(pcm_ff) > 0:
+        if is_stereo and pcm_ff.ndim == 2 and pcm_ff.shape[1] >= 2:
+            mid = (pcm_ff[:, 0] + pcm_ff[:, 1]) * np.float32(0.5)
+            side: Optional[np.ndarray] = (pcm_ff[:, 0] - pcm_ff[:, 1]) * np.float32(0.5)
+            del pcm_ff
+            return mid, side
+        return pcm_ff.reshape(-1), None
+
+    _, pcm_24k_mid, pcm_24k_side, _ = decode_audio_streams(audio_path, max_seconds=max_seconds)
+    return pcm_24k_mid, pcm_24k_side
+
+
 def decode_audio_streams(
     audio_path: Path,
     *,

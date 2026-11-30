@@ -429,33 +429,17 @@ class SpeakerEmbedder:
         return out
 
 
-def diarize_segments(
+def prepare_diarization_fbanks(
     pcm_16k: np.ndarray,
-    segments: list[SegmentDto],
-    embedder: SpeakerEmbedder,
-    *,
-    dist_threshold: Optional[float] = None,
-    max_speakers: int = DEFAULT_MAX_SPEAKERS,
-) -> int:
-    """Assign speaker IDs to segments using neural embeddings + UPGMA clustering.
-
-    Mutates `segment.speaker` in place (0-based, ordered by first appearance).
-    Returns the number of distinct speakers identified.
-    """
-    n_segs = len(segments)
-    if n_segs == 0 or len(pcm_16k) < _FRAME_LEN:
-        return 0
-
-    if dist_threshold is None:
-        raw_thresh = os.environ.get("HUSHCAST_DIARIZER_THRESHOLD", "").strip()
-        try:
-            dist_threshold = float(raw_thresh) if raw_thresh else DEFAULT_DIST_THRESHOLD
-        except ValueError:
-            dist_threshold = DEFAULT_DIST_THRESHOLD
-
+    segments: Sequence[SegmentDto],
+) -> tuple[list[int], list[np.ndarray], list[float]]:
+    """CPU-only Kaldi fbank extraction for all diarizable segments (safe to run in a background thread)."""
     valid_indices: list[int] = []
     fbanks: list[np.ndarray] = []
     durs: list[float] = []
+
+    if not segments or len(pcm_16k) < _FRAME_LEN:
+        return valid_indices, fbanks, durs
 
     for idx, seg in enumerate(segments):
         dur = max(0.0, float(seg.end) - float(seg.start))
@@ -480,6 +464,30 @@ def diarize_segments(
         fbanks.append(fb)
         durs.append(dur)
 
+    return valid_indices, fbanks, durs
+
+
+def finish_diarization(
+    segments: list[SegmentDto],
+    prepared: tuple[list[int], list[np.ndarray], list[float]],
+    embedder: SpeakerEmbedder,
+    *,
+    dist_threshold: Optional[float] = None,
+    max_speakers: int = DEFAULT_MAX_SPEAKERS,
+) -> int:
+    """Runs WeSpeaker embedding + UPGMA clustering on pre-extracted fbanks and mutates `segment.speaker`."""
+    n_segs = len(segments)
+    if n_segs == 0:
+        return 0
+
+    if dist_threshold is None:
+        raw_thresh = os.environ.get("HUSHCAST_DIARIZER_THRESHOLD", "").strip()
+        try:
+            dist_threshold = float(raw_thresh) if raw_thresh else DEFAULT_DIST_THRESHOLD
+        except ValueError:
+            dist_threshold = DEFAULT_DIST_THRESHOLD
+
+    valid_indices, fbanks, durs = prepared
     if not valid_indices:
         for s in segments:
             s.speaker = 0
@@ -535,5 +543,29 @@ def diarize_segments(
             if s.speaker not in remap:
                 remap[s.speaker] = len(remap)
             s.speaker = remap[s.speaker]
-
     return len(remap)
+
+
+def diarize_segments(
+    pcm_16k: np.ndarray,
+    segments: list[SegmentDto],
+    embedder: SpeakerEmbedder,
+    *,
+    dist_threshold: Optional[float] = None,
+    max_speakers: int = DEFAULT_MAX_SPEAKERS,
+) -> int:
+    """Assign speaker IDs to segments using neural embeddings + UPGMA clustering.
+
+    Mutates `segment.speaker` in place (0-based, ordered by first appearance).
+    Returns the number of distinct speakers identified.
+    """
+    if not segments or len(pcm_16k) < _FRAME_LEN:
+        return 0
+    prepared = prepare_diarization_fbanks(pcm_16k, segments)
+    return finish_diarization(
+        segments,
+        prepared,
+        embedder,
+        dist_threshold=dist_threshold,
+        max_speakers=max_speakers,
+    )
