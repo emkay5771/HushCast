@@ -34,11 +34,14 @@ PARAKEET_V3_LANGUAGES: frozenset[str] = frozenset({
     "ru", "sk", "sl", "sv", "uk",
 })
 
+DEFAULT_NEMO_MODEL = "nvidia/parakeet-tdt-0.6b-v3"
 DEFAULT_ONNX_MODEL = "nemo-parakeet-tdt-0.6b-v3"
 DEFAULT_MLX_MODEL = "mlx-community/parakeet-tdt-0.6b-v3"
 
 DEFAULT_CHUNK_SEC = 300.0
 DEFAULT_OVERLAP_SEC = 5.0
+DEFAULT_NEMO_CHUNK_SEC = 60.0
+DEFAULT_NEMO_OVERLAP_SEC = 4.0
 
 
 def is_parakeet_language(lang: str) -> bool:
@@ -46,17 +49,38 @@ def is_parakeet_language(lang: str) -> bool:
     return code in PARAKEET_V3_LANGUAGES
 
 
-def detect_parakeet_runtime() -> Optional[str]:
-    """Returns 'mlx' on Apple Silicon if parakeet-mlx is installed, 'onnx' if onnx-asr is installed, else None."""
+def detect_parakeet_runtime(accelerator: str = "auto") -> Optional[str]:
+    """Returns 'mlx' on Apple Silicon, 'nemo' on CUDA if nemo_toolkit is installed, 'onnx' if onnx-asr is installed, else None."""
+    override = os.environ.get("HUSHCAST_PARAKEET_RUNTIME", "").strip().lower()
+    if override in ("mlx", "nemo", "onnx"):
+        return override
     if platform.system() == "Darwin" and platform.machine() == "arm64":
         try:
             import parakeet_mlx  # noqa: F401
             return "mlx"
         except ImportError:
             pass
+    use_cuda = accelerator == "cuda"
+    if not use_cuda and accelerator == "auto":
+        try:
+            import torch
+            use_cuda = bool(torch.cuda.is_available())
+        except Exception:
+            use_cuda = False
+    if use_cuda:
+        try:
+            import nemo.collections.asr  # noqa: F401
+            return "nemo"
+        except ImportError:
+            pass
     try:
         import onnx_asr  # noqa: F401
         return "onnx"
+    except ImportError:
+        pass
+    try:
+        import nemo.collections.asr  # noqa: F401
+        return "nemo"
     except ImportError:
         return None
 
@@ -160,6 +184,8 @@ class ParakeetTranscriber:
         self._accelerator = accelerator
         self._runtime: Optional[str] = None
         self._model = None
+        self._nemo_dtype = None
+        self._nemo_batch_size: int = 16
         self._model_name: str = DEFAULT_ONNX_MODEL
         self._lock = threading.Lock()
 
@@ -168,7 +194,7 @@ class ParakeetTranscriber:
         return self._model_name
 
     def is_available(self) -> bool:
-        return detect_parakeet_runtime() is not None
+        return detect_parakeet_runtime(self._accelerator) is not None
 
     def _ensure_loaded(self) -> None:
         if self._model is not None:
@@ -176,9 +202,9 @@ class ParakeetTranscriber:
         with self._lock:
             if self._model is not None:
                 return
-            runtime = detect_parakeet_runtime()
+            runtime = detect_parakeet_runtime(self._accelerator)
             if runtime is None:
-                raise RuntimeError("Neither onnx-asr nor parakeet-mlx is installed")
+                raise RuntimeError("Neither nemo_toolkit, onnx-asr, nor parakeet-mlx is installed")
             self._runtime = runtime
             t0 = time.monotonic()
             if runtime == "mlx":
@@ -188,6 +214,42 @@ class ParakeetTranscriber:
                 self._model = parakeet_mlx.from_pretrained(model_id)
                 self._model_name = model_id
                 logger.info("Loaded Parakeet MLX (%s) in %.2fs", model_id, time.monotonic() - t0)
+            elif runtime == "nemo":
+                import torch
+                import nemo.collections.asr as nemo_asr
+
+                raw_id = os.environ.get("HUSHCAST_PARAKEET_MODEL", "").strip()
+                if not raw_id or raw_id == DEFAULT_ONNX_MODEL:
+                    model_id = DEFAULT_NEMO_MODEL
+                else:
+                    model_id = raw_id
+                # Silence noisy NeMo info logs during loading/transcribe
+                logging.getLogger("nemo_logger").setLevel(logging.WARNING)
+                asr_model = nemo_asr.models.ASRModel.from_pretrained(model_name=model_id)
+                asr_model.eval()
+                if torch.cuda.is_available():
+                    cc = torch.cuda.get_device_capability(0)
+                    vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
+                    dtype = torch.bfloat16 if cc[0] >= 8 else torch.float16
+                    asr_model = asr_model.cuda().to(dtype=dtype)
+                    self._nemo_dtype = dtype
+                    env_bs = os.environ.get("HUSHCAST_PARAKEET_BATCH_SIZE", "").strip()
+                    if env_bs.isdigit() and int(env_bs) > 0:
+                        self._nemo_batch_size = int(env_bs)
+                    else:
+                        self._nemo_batch_size = 16 if vram_gb >= 20.0 else 8
+                else:
+                    self._nemo_dtype = torch.float32
+                    self._nemo_batch_size = 4
+                self._model = asr_model
+                self._model_name = f"nemo {model_id}"
+                logger.info(
+                    "Loaded Parakeet NeMo (%s, dtype=%s, bs=%d) in %.2fs",
+                    model_id,
+                    self._nemo_dtype,
+                    self._nemo_batch_size,
+                    time.monotonic() - t0,
+                )
             else:
                 import onnx_asr
 
@@ -278,6 +340,94 @@ class ParakeetTranscriber:
             for i, t in enumerate(toks)
         ]
 
+    @staticmethod
+    def _nemo_hyp_to_words(hyp: object, chunk_start_s: float, chunk_dur: float) -> list[WordDto]:
+        ts = getattr(hyp, "timestamp", None)
+        word_entries = ts.get("word") if isinstance(ts, dict) else None
+        if word_entries:
+            out: list[WordDto] = []
+            for entry in word_entries:
+                w_txt = str(entry.get("word") or "").strip()
+                if not w_txt:
+                    continue
+                ws = round(chunk_start_s + max(0.0, float(entry.get("start", 0.0))), 3)
+                raw_end = float(entry.get("end", ws - chunk_start_s + 0.02))
+                we = round(chunk_start_s + max(raw_end, (ws - chunk_start_s) + 0.02), 3)
+                out.append(WordDto(start=ws, end=we, text=(" " + w_txt) if out else w_txt))
+            for i in range(len(out) - 1):
+                if out[i + 1].start > out[i].start and out[i].end > out[i + 1].start:
+                    out[i].end = out[i + 1].start
+            return out
+        text = str(getattr(hyp, "text", hyp) or "").strip()
+        if not text:
+            return []
+        toks = text.split()
+        step = max(0.01, chunk_dur / len(toks))
+        return [
+            WordDto(
+                start=round(chunk_start_s + i * step, 3),
+                end=round(chunk_start_s + (i + 1) * step, 3),
+                text=(" " + t) if i > 0 else t,
+            )
+            for i, t in enumerate(toks)
+        ]
+
+    def _transcribe_nemo(
+        self,
+        pcm_16k: np.ndarray,
+        *,
+        chunk_sec: float,
+        overlap_sec: float,
+        cancel_event: Optional[threading.Event] = None,
+        on_chunk_progress: Optional[Callable[[float], None]] = None,
+    ) -> list[WordDto]:
+        import contextlib
+        import torch
+
+        sr = 16000
+        total_samples = len(pcm_16k)
+        chunk_samples = max(sr * 10, int(round(chunk_sec * sr)))
+        overlap_samples = max(0, min(chunk_samples // 4, int(round(overlap_sec * sr))))
+        step_samples = max(sr, chunk_samples - overlap_samples)
+
+        chunks: list[tuple[float, int, np.ndarray]] = []
+        pos = 0
+        while pos < total_samples:
+            end = min(total_samples, pos + chunk_samples)
+            chunk = np.ascontiguousarray(pcm_16k[pos:end], dtype=np.float32)
+            chunks.append((pos / float(sr), end, chunk))
+            if end >= total_samples:
+                break
+            pos += step_samples
+
+        flat_words: list[WordDto] = []
+        bs = max(1, int(self._nemo_batch_size))
+        use_amp = torch.cuda.is_available() and self._nemo_dtype in (torch.bfloat16, torch.float16)
+
+        for b0 in range(0, len(chunks), bs):
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Job cancelled")
+            batch = chunks[b0 : b0 + bs]
+            arrays = [c[2] for c in batch]
+            ctx = torch.amp.autocast("cuda", dtype=self._nemo_dtype) if use_amp else contextlib.nullcontext()
+            with torch.inference_mode(), ctx:
+                hyps = self._model.transcribe(
+                    arrays,
+                    batch_size=len(arrays),
+                    timestamps=True,
+                    verbose=False,
+                )
+            # NeMo may return (hyps, ...) tuple in some versions
+            if isinstance(hyps, tuple):
+                hyps = hyps[0]
+            for (chunk_start_s, end_sample, arr), hyp in zip(batch, hyps):
+                c_words = self._nemo_hyp_to_words(hyp, chunk_start_s, len(arr) / float(sr))
+                merge_chunk_words(flat_words, c_words, chunk_start_s=chunk_start_s, overlap_s=overlap_sec)
+            if on_chunk_progress is not None:
+                on_chunk_progress(min(1.0, batch[-1][1] / float(total_samples)))
+
+        return flat_words
+
     def transcribe(
         self,
         pcm_16k: np.ndarray,
@@ -295,30 +445,41 @@ class ParakeetTranscriber:
             return [], []
         self._ensure_loaded()
 
-        sr = 16000
-        total_samples = len(pcm_16k)
-        chunk_samples = max(sr * 10, int(round(chunk_sec * sr)))
-        overlap_samples = max(0, min(chunk_samples // 4, int(round(overlap_sec * sr))))
-        step_samples = max(sr, chunk_samples - overlap_samples)
+        if self._runtime == "nemo":
+            n_chunk = DEFAULT_NEMO_CHUNK_SEC if chunk_sec == DEFAULT_CHUNK_SEC else chunk_sec
+            n_overlap = DEFAULT_NEMO_OVERLAP_SEC if overlap_sec == DEFAULT_OVERLAP_SEC else overlap_sec
+            flat_words = self._transcribe_nemo(
+                pcm_16k,
+                chunk_sec=n_chunk,
+                overlap_sec=n_overlap,
+                cancel_event=cancel_event,
+                on_chunk_progress=on_chunk_progress,
+            )
+        else:
+            sr = 16000
+            total_samples = len(pcm_16k)
+            chunk_samples = max(sr * 10, int(round(chunk_sec * sr)))
+            overlap_samples = max(0, min(chunk_samples // 4, int(round(overlap_sec * sr))))
+            step_samples = max(sr, chunk_samples - overlap_samples)
 
-        flat_words: list[WordDto] = []
-        pos = 0
-        while pos < total_samples:
-            if cancel_event is not None and cancel_event.is_set():
-                raise RuntimeError("Job cancelled")
-            end = min(total_samples, pos + chunk_samples)
-            chunk = np.ascontiguousarray(pcm_16k[pos:end], dtype=np.float32)
-            chunk_start_s = pos / float(sr)
-            if self._runtime == "mlx":
-                c_words = self._transcribe_chunk_mlx(chunk, chunk_start_s)
-            else:
-                c_words = self._transcribe_chunk_onnx(chunk, chunk_start_s)
-            merge_chunk_words(flat_words, c_words, chunk_start_s=chunk_start_s, overlap_s=overlap_sec)
-            if on_chunk_progress is not None:
-                on_chunk_progress(min(1.0, end / float(total_samples)))
-            if end >= total_samples:
-                break
-            pos += step_samples
+            flat_words = []
+            pos = 0
+            while pos < total_samples:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError("Job cancelled")
+                end = min(total_samples, pos + chunk_samples)
+                chunk = np.ascontiguousarray(pcm_16k[pos:end], dtype=np.float32)
+                chunk_start_s = pos / float(sr)
+                if self._runtime == "mlx":
+                    c_words = self._transcribe_chunk_mlx(chunk, chunk_start_s)
+                else:
+                    c_words = self._transcribe_chunk_onnx(chunk, chunk_start_s)
+                merge_chunk_words(flat_words, c_words, chunk_start_s=chunk_start_s, overlap_s=overlap_sec)
+                if on_chunk_progress is not None:
+                    on_chunk_progress(min(1.0, end / float(total_samples)))
+                if end >= total_samples:
+                    break
+                pos += step_samples
 
         for i in range(len(flat_words) - 1):
             if flat_words[i + 1].start > flat_words[i].start and flat_words[i].end > flat_words[i + 1].start:

@@ -197,6 +197,7 @@ def _pin_map(pins: tuple[str, ...]) -> dict[str, str]:
 _GPU_IMPORT_CHECK = (
     "import importlib.metadata as md; "
     "import av, numpy, onnxruntime, llama_cpp, torch, torchaudio, faster_whisper, onnx_asr; "
+    "import nemo.collections.asr; "
     "from pywhispercpp.model import Model; "
     "providers = onnxruntime.get_available_providers(); "
     'assert "CUDAExecutionProvider" in providers, f"Missing CUDAExecutionProvider: {providers}"; '
@@ -245,11 +246,12 @@ _gpu_base_image = (
         f"pip install --no-cache-dir --no-binary llama-cpp-python llama-cpp-python=={LLAMA_CPP_PYTHON_VERSION}",
     )
     .pip_install(
-        "torch==2.5.1",
-        "torchaudio==2.5.1",
+        "torch==2.6.0",
+        "torchaudio==2.6.0",
         extra_options="--index-url https://download.pytorch.org/whl/cu124",
     )
     .pip_install(*GPU_IMAGE_PINS)
+    .pip_install("nemo-toolkit[asr]==2.7.3")
     .run_commands(
         f"pip uninstall -y onnxruntime && pip install --no-deps --force-reinstall onnxruntime-gpu=={ONNXRUNTIME_GPU_VERSION}",
         "find /usr/local/lib/python3.11/site-packages -name 'libwhisper*.so*' -o -name 'libggml*.so*' | xargs -r -n1 dirname | sort -u > /etc/ld.so.conf.d/hushcast-cuda.conf",
@@ -260,7 +262,9 @@ _gpu_base_image = (
     )
     .env({
         "HF_HOME": "/data/models/hf",
-        "HUSHCAST_ASR_ENGINE": "faster-whisper",
+        "HUSHCAST_ASR_ENGINE": "parakeet",
+        "HUSHCAST_PARAKEET_MODEL": "nvidia/parakeet-tdt-0.6b-v3",
+        "HUSHCAST_PARAKEET_RUNTIME": "nemo",
     })
 )
 if _LOCAL_AD_TAGGER is not None:
@@ -429,7 +433,7 @@ class GpuWorker:
         self.cache = WorkerCache(CACHE_DIR, max_cache_bytes=max_cache, backfill_meta=True)
         self.backend = LocalMlBackend(MODELS_DIR)
         hf_dir = MODELS_DIR / "hf"
-        had_hf_cache = hf_dir.exists() and any(hf_dir.rglob("*.onnx"))
+        had_hf_cache = hf_dir.exists() and (any(hf_dir.rglob("*.nemo")) or any(hf_dir.rglob("*.onnx")))
         self.backend.warmup()
         if using_parakeet:
             if not had_hf_cache and hf_dir.exists():

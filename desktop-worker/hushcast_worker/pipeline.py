@@ -1789,8 +1789,8 @@ def _faster_whisper_batch_size() -> int:
         if torch.cuda.is_available():
             total_gb = torch.cuda.get_device_properties(0).total_memory / (1024**3)
             if total_gb >= 20.0:
-                return 16
-            return 12
+                return 32
+            return 16
     except Exception:
         pass
     return 8
