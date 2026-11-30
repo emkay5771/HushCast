@@ -399,7 +399,7 @@ def setup_models() -> None:
 
 @app.cls(
     image=gpu_image,
-    gpu="L4",
+    gpu=["L4", "A10G"],
     cpu=4.0,
     memory=16384,
     volumes={str(DATA_DIR): volume},
