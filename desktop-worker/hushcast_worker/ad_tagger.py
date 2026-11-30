@@ -799,3 +799,208 @@ def decode_ad_segments(probs: np.ndarray, segments: Sequence[SegmentDto]) -> lis
     out.extend(find_ad_candidates(probs, segments))
     out.sort(key=lambda a: a.startMs)
     return out
+
+
+# ---------------------------------------------------------------------------------------------
+# Post-processing refinements (adapted from msitt/hushcast):
+# 1. Asymmetric word-gap boundary refinement (snaps ad edges to natural pauses, penalizing
+#    outward expansion 2x steeper than inward trimming so editorial speech is never clipped).
+# 2. Silence/bumper bridging between consecutive high-confidence sponsor ads.
+# 3. Safety circuit breakers that demote runaway auto-skips to mark-only rather than
+#    silently skipping a huge chunk of an episode.
+# ---------------------------------------------------------------------------------------------
+
+
+def _word_gaps(words: Sequence[WordDto], duration_s: Optional[float] = None) -> list[tuple[float, float]]:
+    if not words:
+        return []
+    gaps: list[tuple[float, float]] = []
+    if words[0].start > 0.0:
+        gaps.append((0.0, float(words[0].start)))
+    for prev, nxt in zip(words, words[1:]):
+        if nxt.start > prev.end:
+            gaps.append((float(prev.end), float(nxt.start)))
+    if duration_s is not None and duration_s > words[-1].end:
+        gaps.append((float(words[-1].end), float(duration_s)))
+    return gaps
+
+
+def _best_gap(
+    gaps: Sequence[tuple[float, float]],
+    boundary: float,
+    window_s: float,
+    min_gap_s: float,
+    *,
+    outward: float,
+) -> Optional[float]:
+    if window_s <= 0.0:
+        return None
+    tau = window_s / 2.0
+    best: Optional[float] = None
+    best_score = 0.0
+    best_dist = 0.0
+    for g_start, g_end in gaps:
+        width = g_end - g_start
+        if width < min_gap_s:
+            continue
+        if boundary < g_start:
+            d = g_start - boundary
+        elif boundary > g_end:
+            d = boundary - g_end
+        else:
+            d = 0.0
+        if d > window_s:
+            continue
+        mid = 0.5 * (g_start + g_end)
+        target = min(max(mid, boundary - window_s), boundary + window_s)
+        t = (tau / 2.0) if (target - boundary) * outward > 0.0 else tau
+        eff_width = min(width, 2.0)
+        score = eff_width * math.exp(-d / t)
+        if best is None or score > best_score or (score == best_score and d < best_dist):
+            best, best_score, best_dist = target, score, d
+    return best
+
+
+def refine_ad_boundaries(
+    ads: Sequence[AdSegmentDto],
+    words: Sequence[WordDto],
+    *,
+    duration_s: Optional[float] = None,
+    window_s: float = 1.5,
+    min_gap_s: float = 0.12,
+) -> list[AdSegmentDto]:
+    """Snaps ad start/end boundaries to nearby inter-word silence pauses."""
+    if not ads or not words:
+        return list(ads)
+    gaps = _word_gaps(words, duration_s=duration_s)
+    if not gaps:
+        return list(ads)
+
+    out: list[AdSegmentDto] = []
+    for ad in ads:
+        start_s = ad.startMs / 1000.0
+        end_s = ad.endMs / 1000.0
+        # For start_s, moving earlier (negative) expands outward; for end_s, moving later (positive) expands outward.
+        new_start = _best_gap(gaps, start_s, window_s, min_gap_s, outward=-1.0)
+        new_end = _best_gap(gaps, end_s, window_s, min_gap_s, outward=+1.0)
+        s_final = new_start if new_start is not None else start_s
+        e_final = new_end if new_end is not None else end_s
+        if e_final > s_final + 0.25:
+            out.append(
+                ad.model_copy(
+                    update={
+                        "startMs": int(round(s_final * 1000.0)),
+                        "endMs": int(round(e_final * 1000.0)),
+                    }
+                )
+            )
+        else:
+            out.append(ad)
+    return out
+
+
+def bridge_adjacent_ads(
+    ads: Sequence[AdSegmentDto],
+    *,
+    frames: Optional[AudioFrames] = None,
+    max_gap_s: float = 2.0,
+    max_silence_gap_s: float = 4.5,
+) -> list[AdSegmentDto]:
+    """Merges back-to-back high-confidence sponsor ads separated by a tiny pause or silent bumper."""
+    if len(ads) < 2:
+        return list(ads)
+
+    ordered = sorted(ads, key=lambda a: (a.startMs, a.endMs))
+    merged: list[AdSegmentDto] = [ordered[0]]
+
+    for nxt in ordered[1:]:
+        prev = merged[-1]
+        gap_s = (nxt.startMs - prev.endMs) / 1000.0
+        same_high_sponsor = (
+            prev.adClass == "sponsor_ad"
+            and nxt.adClass == "sponsor_ad"
+            and prev.isHighConfidence
+            and nxt.isHighConfidence
+        )
+        should_bridge = False
+        if same_high_sponsor and 0.0 <= gap_s <= max_gap_s:
+            should_bridge = True
+        elif same_high_sponsor and max_gap_s < gap_s <= max_silence_gap_s and frames is not None and frames.n > 0:
+            f0 = max(0, int((prev.endMs / 1000.0) * 10.0))
+            f1 = min(frames.n, int((nxt.startMs / 1000.0) * 10.0))
+            if f1 > f0:
+                quiet_ratio = float(np.mean(frames.rms[f0:f1] < -42.0))
+                if quiet_ratio >= 0.65:
+                    should_bridge = True
+
+        if should_bridge:
+            dur_prev = max(1, prev.endMs - prev.startMs)
+            dur_nxt = max(1, nxt.endMs - nxt.startMs)
+            avg_conf = round((prev.confidence * dur_prev + nxt.confidence * dur_nxt) / (dur_prev + dur_nxt), 3)
+            label = prev.label if prev.label != "Sponsor / Ad" else nxt.label
+            merged[-1] = prev.model_copy(
+                update={
+                    "endMs": max(prev.endMs, nxt.endMs),
+                    "confidence": avg_conf,
+                    "label": label,
+                }
+            )
+        else:
+            merged.append(nxt)
+
+    return merged
+
+
+def apply_ad_circuit_breakers(
+    ads: Sequence[AdSegmentDto],
+    *,
+    duration_s: float,
+    max_auto_skip_frac: float = 0.35,
+    min_episode_s: float = 180.0,
+) -> list[AdSegmentDto]:
+    """Demotes anomalous auto-skip spans to mark-only (`isHighConfidence=False`) so a misfire never skips half an episode."""
+    if not ads or duration_s < min_episode_s:
+        return list(ads)
+
+    # Allow up to 8 min (or 15% of very long shows, capped at 12 min) for a single sponsor block (e.g. WAN Show).
+    max_single_ad_s = max(480.0, min(720.0, duration_s * 0.15))
+
+    out: list[AdSegmentDto] = []
+    for ad in ads:
+        span_s = (ad.endMs - ad.startMs) / 1000.0
+        if ad.isHighConfidence and span_s > max_single_ad_s:
+            out.append(ad.model_copy(update={"isHighConfidence": False}))
+        else:
+            out.append(ad)
+
+    # Check total auto-skipped fraction across the episode; demote lowest-confidence spans first if > 35%.
+    def _auto_skip_s(items: Sequence[AdSegmentDto]) -> float:
+        return sum(max(0, a.endMs - a.startMs) for a in items if a.isHighConfidence) / 1000.0
+
+    if _auto_skip_s(out) > duration_s * max_auto_skip_frac:
+        high_indices = sorted(
+            (i for i, a in enumerate(out) if a.isHighConfidence),
+            key=lambda i: (out[i].confidence, -(out[i].endMs - out[i].startMs)),
+        )
+        for idx in high_indices:
+            if _auto_skip_s(out) <= duration_s * max_auto_skip_frac:
+                break
+            out[idx] = out[idx].model_copy(update={"isHighConfidence": False})
+
+    return out
+
+
+def postprocess_ad_segments(
+    ads: Sequence[AdSegmentDto],
+    *,
+    words: Sequence[WordDto],
+    duration_s: float,
+    frames: Optional[AudioFrames] = None,
+) -> list[AdSegmentDto]:
+    """Applies boundary refinement, back-to-back sponsor bridging, and safety circuit breakers."""
+    if not ads:
+        return []
+    refined = refine_ad_boundaries(ads, words, duration_s=duration_s)
+    bridged = bridge_adjacent_ads(refined, frames=frames)
+    return apply_ad_circuit_breakers(bridged, duration_s=duration_s)
+

@@ -15,6 +15,7 @@ from .ad_tagger import (
     compute_segment_features,
     decode_ad_segments,
     extract_audio_frames,
+    postprocess_ad_segments,
     split_sentences,
 )
 from .asr_parakeet import ParakeetTranscriber, is_parakeet_language
@@ -1474,6 +1475,12 @@ class LocalMlBackend:
                 sess = self._get_ort_session()
                 probs = sess.run(None, {"emb": emb, "feats": feats})[0][0]
                 ad_segments = decode_ad_segments(probs, segments)
+                ad_segments = postprocess_ad_segments(
+                    ad_segments,
+                    words=words,
+                    duration_s=duration_sec,
+                    frames=frames,
+                )
                 ad_s = time.monotonic() - t_ad
 
                 if fingerprint_store is not None and len(pcm_16k) > 0:
@@ -1644,6 +1651,12 @@ class LocalMlBackend:
                 sess = self._get_ort_session()
                 probs = sess.run(None, {"emb": emb, "feats": feats})[0][0]
                 ad_segments = decode_ad_segments(probs, segments)
+                ad_segments = postprocess_ad_segments(
+                    ad_segments,
+                    words=words,
+                    duration_s=duration_sec,
+                    frames=frames,
+                )
 
                 if fingerprint_store is not None:
                     try:
