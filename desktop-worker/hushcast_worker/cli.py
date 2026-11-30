@@ -172,6 +172,21 @@ def _prefetch_mms_fa(models_dir: Path, verifier: ModelVerifier) -> bool:
     )
 
 
+def _prefetch_speaker_model(models_dir: Path, verifier: ModelVerifier) -> None:
+    """Downloads WeSpeaker ResNet34-LM (~25 MB) for multi-speaker neural diarization (optional)."""
+    from .diarizer import (
+        SPEAKER_MODEL_FILENAME,
+        SPEAKER_MODEL_SHA256,
+        SPEAKER_MODEL_SIZE,
+        SPEAKER_MODEL_URL,
+    )
+
+    dest = models_dir / SPEAKER_MODEL_FILENAME
+    ok = _download_with_resume(SPEAKER_MODEL_URL, dest, SPEAKER_MODEL_SHA256, SPEAKER_MODEL_SIZE, verifier)
+    if not ok:
+        print("  [WARN] Optional WeSpeaker diarization model skipped; falling back to MFCC K-means.")
+
+
 def _run_smoke_test(backend: LocalMlBackend) -> bool:
     """Runs a quick 10s silent-WAV inference smoke test (V21)."""
     import wave
@@ -293,6 +308,7 @@ def _run_setup(data_dir: Path, ad_tagger_onnx: Optional[Path], profile: str, ski
             return 1
     if not _prefetch_mms_fa(models_dir, verifier):
         return 1
+    _prefetch_speaker_model(models_dir, verifier)
 
     repo_onnx = Path(__file__).resolve().parents[2] / "model" / "ad_tagger.onnx"
     onnx_src = ad_tagger_onnx or (repo_onnx if repo_onnx.exists() else None)

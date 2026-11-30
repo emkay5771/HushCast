@@ -540,7 +540,13 @@ class AutoMuteAnalyzer(
                     )
                 }
             }
-            list
+            val epDurSec = frames?.let { it.n / 10.0 } ?: (words.lastOrNull()?.end ?: 0.0)
+            app.hushcast.automute.engine.AdPostProcessor.postprocess(
+                ads = list,
+                words = words,
+                durationSec = epDurSec,
+                frames = finalFrames
+            )
         } finally {
             tagger.close()
         }

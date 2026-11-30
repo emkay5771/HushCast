@@ -214,6 +214,9 @@ def test_setup_downloads_each_profile_model_with_its_digest(tmp_path: Path, monk
         expected.append((cli.MMS_FA_CHECKPOINT.filename, cli.MMS_FA_CHECKPOINT.sha256, cli.MMS_FA_CHECKPOINT.size))
     except Exception:
         pass
+    from hushcast_worker.diarizer import SPEAKER_MODEL_FILENAME, SPEAKER_MODEL_SHA256, SPEAKER_MODEL_SIZE
+
+    expected.append((SPEAKER_MODEL_FILENAME, SPEAKER_MODEL_SHA256, SPEAKER_MODEL_SIZE))
     assert calls == expected
 
 
