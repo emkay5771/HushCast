@@ -16,7 +16,7 @@ data class ParsedWorkerPairing(
  * used to pair a desktop or Modal companion worker during OOBE.
  *
  * Supported formats:
- * 1. `hushcast://pair?url=https%3A%2F%2F...&token=...` (or any `hushcast://` URI with `url` param)
+ * 1. `hushpod://pair?url=https%3A%2F%2F...&token=...` (or legacy `hushcast://` URI with `url` param)
  * 2. JSON object `{"url": "http://...", "token": "..."}`
  * 3. Direct `http://...` or `https://...` URL
  */
@@ -45,8 +45,10 @@ object OobeWorkerPairingParser {
             return ParsedWorkerPairing(url = normalizedUrl, token = payload.token.trim())
         }
 
-        // 2. hushcast:// deep-link URI
-        if (trimmed.startsWith("hushcast://", ignoreCase = true)) {
+        // 2. hushpod:// (or legacy hushcast://) deep-link URI
+        if (trimmed.startsWith("hushpod://", ignoreCase = true) ||
+            trimmed.startsWith("hushcast://", ignoreCase = true)
+        ) {
             val uri = runCatching { URI(trimmed) }.getOrNull() ?: return null
             val params = parseQueryParams(uri.rawQuery.orEmpty())
             val rawUrl = params["url"] ?: return null

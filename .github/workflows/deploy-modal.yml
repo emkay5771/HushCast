@@ -76,7 +76,7 @@ jobs:
           fi
           uv run --frozen --group deploy modal deploy modal_app.py 2>&1 | tee "$RUNNER_TEMP/modal-deploy.log"
           echo "deployed=true" >> "$GITHUB_OUTPUT"
-          # `modal deploy` prints the web endpoint, e.g. https://<workspace>--hushcast-worker-fastapi-app.modal.run
+          # `modal deploy` prints the web endpoint, e.g. https://<workspace>--hushpod-worker-fastapi-app.modal.run
           url=$(grep -oE 'https://[A-Za-z0-9.-]+\.modal\.run' "$RUNNER_TEMP/modal-deploy.log" | grep -i 'fastapi-app' | head -n 1 || true)
           echo "url=$url" >> "$GITHUB_OUTPUT"
 

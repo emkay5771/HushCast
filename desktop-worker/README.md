@@ -31,7 +31,7 @@ This downloads `ggml-base.en-q5_1.bin` and `Qwen3-Embedding-0.6B-Q8_0.gguf` into
 hushcast-worker
 ```
 
-It prints your LAN URL, pairing token, and advertises `_hushcast._tcp.local.` over Bonjour/mDNS so the HushPod Android app can discover it in **Settings → HushPod → Desktop / cloud worker**.
+It prints your LAN URL, pairing token, and advertises `_hushpod._tcp.local.` over Bonjour/mDNS so the HushPod Android app can discover it in **Settings → HushPod → Desktop / cloud worker**.
 
 **HTTPS (optional):** `hushcast-worker --tls-cert cert.pem --tls-key key.pem` serves HTTPS and prints the certificate fingerprint to pin on the phone. Both flags are required together.
 
@@ -69,20 +69,20 @@ uv run modal setup
 
 ### 3. Create Your Pairing Token Secret
 
-Generate a strong random pairing token and store it in a Modal Secret named **`hushcast-token`** (this protects `/v1/jobs`, `/v1/episodes`, and `/v1/search` on your public Modal URL):
+Generate a strong random pairing token and store it in a Modal Secret named **`hushpod-token`** (this protects `/v1/jobs`, `/v1/episodes`, and `/v1/search` on your public Modal URL):
 
 ```bash
 TOKEN=$(python3 -c 'import secrets; print(secrets.token_hex(24))')
 echo "Save this token: $TOKEN"
 
-uv run modal secret create hushcast-token HUSHCAST_WORKER_TOKEN="$TOKEN"
+uv run modal secret create hushpod-token HUSHPOD_WORKER_TOKEN="$TOKEN"
 ```
 
-> **Note:** Keep `$TOKEN` saved somewhere safe (e.g. a password manager) — you will enter it on your phone or pass it to `pair_qr` below. Make sure the secret key is named **`HUSHCAST_WORKER_TOKEN`** and created in the same Modal environment (`main`) you deploy to.
+> **Note:** Keep `$TOKEN` saved somewhere safe (e.g. a password manager) — you will enter it on your phone or pass it to `pair_qr` below. Make sure the secret key is named **`HUSHPOD_WORKER_TOKEN`** and created in the same Modal environment (`main`) you deploy to.
 
 ### 4. Download Models into Persistent Modal Storage (One-Time)
 
-This downloads the pinned models into a persistent Modal Volume named `hushcast-data`: `Qwen3-Embedding-0.6B-Q8_0.gguf` (~610 MB), `Qwen2.5-3B-Instruct-Q4_K_M.gguf` (~1.9 GB, for chapters and summaries), `wespeaker_en_voxceleb_resnet34_LM.onnx` (~25 MB, neural CUDA speaker diarization), `ad_tagger.onnx`, plus `faster-whisper-large-v3-turbo` / `ggml-large-v3-turbo.bin` fallbacks. On first GPU container warmup, native NVIDIA NeMo **`nvidia/parakeet-tdt-0.6b-v3`** (default multilingual ASR) and **`MMS_FA`** (`fp16` forced word alignment + CTC profanity recovery) are cached into `/data/models/hf` and `/data/models/torch` on the Volume, after which cold starts run completely offline (`HF_HUB_OFFLINE=1`). Each pinned file is checked against its SHA-256 once and recorded, so later cold starts only check file sizes:
+This downloads the pinned models into a persistent Modal Volume named `hushpod-data`: `Qwen3-Embedding-0.6B-Q8_0.gguf` (~610 MB), `Qwen2.5-3B-Instruct-Q4_K_M.gguf` (~1.9 GB, for chapters and summaries), `wespeaker_en_voxceleb_resnet34_LM.onnx` (~25 MB, neural CUDA speaker diarization), `ad_tagger.onnx`, plus `faster-whisper-large-v3-turbo` / `ggml-large-v3-turbo.bin` fallbacks. On first GPU container warmup, native NVIDIA NeMo **`nvidia/parakeet-tdt-0.6b-v3`** (default multilingual ASR) and **`MMS_FA`** (`fp16` forced word alignment + CTC profanity recovery) are cached into `/data/models/hf` and `/data/models/torch` on the Volume, after which cold starts run completely offline (`HF_HUB_OFFLINE=1`). Each pinned file is checked against its SHA-256 once and recorded, so later cold starts only check file sizes:
 
 ```bash
 uv run modal run modal_app.py::setup_models
@@ -97,7 +97,7 @@ uv run modal deploy modal_app.py
 Modal will print your permanent production URL, which looks like:
 
 ```text
-https://<your-modal-username>--hushcast-worker-fastapi-app.modal.run
+https://<your-modal-username>--hushpod-worker-fastapi-app.modal.run
 ```
 
 *(Make sure you use the deployed `.modal.run` URL from `modal deploy`, **not** a temporary `-dev.modal.run` URL from `modal serve` or `modal run`.)*
@@ -105,23 +105,23 @@ https://<your-modal-username>--hushcast-worker-fastapi-app.modal.run
 ### 6. Pair Your Android Phone
 
 **Option A — Scan QR Code (Easiest):**
-Print a scannable `hushcast://pair?...` QR code in your terminal using your deployed URL and token (make sure `$TOKEN` is still set in your shell):
+Print a scannable `hushpod://pair?...` QR code in your terminal using your deployed URL and token (make sure `$TOKEN` is still set in your shell):
 
 ```bash
 uv run modal run modal_app.py::pair_qr \
-  --url "https://<your-modal-username>--hushcast-worker-fastapi-app.modal.run" \
+  --url "https://<your-modal-username>--hushpod-worker-fastapi-app.modal.run" \
   --token "$TOKEN"
 ```
 
 On your phone:
-1. Open **HushCast → Settings → HushCast**.
+1. Open **HushPod → Settings → HushPod**.
 2. Enable **Desktop / cloud worker**.
 3. Tap **Scan QR** (or scan with your phone's Camera app).
 4. Tap **Test** — you should see `Connected: ... (CUDA) • Models Ready`.
 
 **Option B — Manual Entry:**
-1. Open **HushCast → Settings → HushCast** and enable **Desktop / cloud worker**.
-2. Paste your deployed `https://<your-modal-username>--hushcast-worker-fastapi-app.modal.run` URL into **Worker URL**.
+1. Open **HushPod → Settings → HushPod** and enable **Desktop / cloud worker**.
+2. Paste your deployed `https://<your-modal-username>--hushpod-worker-fastapi-app.modal.run` URL into **Worker URL**.
 3. Paste your `$TOKEN` into **Pairing Token**.
 4. Tap **Test** to verify both connectivity and token authentication.
 
@@ -129,20 +129,20 @@ On your phone:
 - **Verify auth directly with `curl`:** `/v1/health` is unauthenticated, while `/v1/episodes` and `/v1/jobs` require your token. You can verify both your URL and token from your terminal:
   ```bash
   curl -i -H "Authorization: Bearer $TOKEN" \
-    "https://<your-modal-username>--hushcast-worker-fastapi-app.modal.run/v1/episodes"
+    "https://<your-modal-username>--hushpod-worker-fastapi-app.modal.run/v1/episodes"
   ```
   It should return `HTTP/2 200` (`[]` if no episodes are cached yet).
-- **Rotating or updating `hushcast-token` (`HTTP 401` after `modal secret create --force`):** If you update `hushcast-token` without changing `modal_app.py`, `uv run modal deploy modal_app.py` may print `Deployment skipped: no changes detected!` and keep existing containers running with the old token. Stop the app first so new containers pick up the updated secret:
+- **Rotating or updating `hushpod-token` (`HTTP 401` after `modal secret create --force`):** If you update `hushpod-token` without changing `modal_app.py`, `uv run modal deploy modal_app.py` may print `Deployment skipped: no changes detected!` and keep existing containers running with the old token. Stop the app first so new containers pick up the updated secret:
   ```bash
-  uv run modal secret create --force hushcast-token HUSHCAST_WORKER_TOKEN="$TOKEN"
-  uv run modal app stop hushcast-worker
+  uv run modal secret create --force hushpod-token HUSHPOD_WORKER_TOKEN="$TOKEN"
+  uv run modal app stop hushpod-worker
   uv run modal deploy modal_app.py
   ```
-  You can also run `uv run modal secret list` to confirm `hushcast-token` is in the active environment.
+  You can also run `uv run modal secret list` to confirm `hushpod-token` is in the active environment.
 - **Cold starts (scale-to-zero):** To save credits, Modal scales the GPU container down after 30 seconds of idle time (`scaledown_window=30`). The first episode download after idle takes ~30–40 seconds while the GPU container boots and loads models from the Volume; subsequent requests while warm start in ~1–2 seconds.
 - **Auto-deploy via GitHub Actions:** Pushing changes under `desktop-worker/` to `main` automatically deploys to Modal via [`.github/workflows/deploy-modal.yml`](../.github/workflows/deploy-modal.yml) once you add **`MODAL_TOKEN_ID`** and **`MODAL_TOKEN_SECRET`** (from [Modal Settings → API Tokens](https://modal.com/settings/tokens)) to your GitHub repository's **Settings → Secrets and variables → Actions**. After deploying, the workflow runs `hushcast-worker health-check` against the deployed URL. It uses the optional **`MODAL_WORKER_URL`** secret if you set one, otherwise the URL printed by `modal deploy`; if neither is available the check is skipped with a warning.
 - **Updating the worker manually:** After pulling new changes (`git pull origin main`), re-run `uv run modal deploy modal_app.py` inside `desktop-worker/`.
-- **Optional LLM Chat / Summaries:** `Qwen2.5-3B-Instruct-Q4_K_M.gguf` is downloaded automatically by `setup_models`; to use a different instruct GGUF on Modal, place it in `/data/models/` inside the `hushcast-data` volume and set `HUSHCAST_CHAT_MODEL`.
+- **Optional LLM Chat / Summaries:** `Qwen2.5-3B-Instruct-Q4_K_M.gguf` is downloaded automatically by `setup_models`; to use a different instruct GGUF on Modal, place it in `/data/models/` inside the `hushpod-data` volume and set `HUSHCAST_CHAT_MODEL`.
 
 
 
