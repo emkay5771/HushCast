@@ -12,6 +12,8 @@ import com.prof18.rssparser.model.RssItem
 import org.xml.sax.Attributes
 import org.xml.sax.InputSource
 import org.xml.sax.helpers.DefaultHandler
+import java.io.BufferedInputStream
+import java.io.InputStream
 import java.io.StringReader
 import java.util.IdentityHashMap
 import javax.xml.parsers.SAXParserFactory
@@ -40,6 +42,41 @@ object RssFeedParser {
     private class NotRssException : RuntimeException("Not an RSS document", null, false, false)
 
     fun parse(xml: String): ParsedFeed? {
+        return parseInputSource(InputSource(StringReader(xml.trimStart('\uFEFF', ' ', '\t', '\r', '\n'))))
+    }
+
+    /**
+     * Streams an RSS 2.0 feed directly from [inputStream] without materializing the whole XML
+     * document as a UTF-16 [String] in memory (prevents OOM crashes on very large feeds).
+     */
+    fun parse(inputStream: InputStream): ParsedFeed? {
+        val buffered = if (inputStream is BufferedInputStream) inputStream else BufferedInputStream(inputStream)
+        skipLeadingBomAndWhitespace(buffered)
+        return parseInputSource(InputSource(buffered))
+    }
+
+    private fun skipLeadingBomAndWhitespace(stream: BufferedInputStream) {
+        // Skip optional UTF-8 BOM (EF BB BF) and leading ASCII whitespace before <?xml / <rss
+        while (true) {
+            stream.mark(3)
+            val b0 = stream.read()
+            if (b0 == -1) return
+            if (b0 == 0xEF) {
+                val b1 = stream.read()
+                val b2 = stream.read()
+                if (b1 == 0xBB && b2 == 0xBF) continue
+                stream.reset()
+                return
+            }
+            if (b0 == ' '.code || b0 == '\t'.code || b0 == '\r'.code || b0 == '\n'.code) {
+                continue
+            }
+            stream.reset()
+            return
+        }
+    }
+
+    private fun parseInputSource(inputSource: InputSource): ParsedFeed? {
         return try {
             val factory = SAXParserFactory.newInstance().apply {
                 // Like RssParser (namespace processing off): tags are matched by their literal
@@ -56,7 +93,7 @@ object RssFeedParser {
             reader.errorHandler = handler
             // Never fetch anything a DOCTYPE points at.
             reader.entityResolver = org.xml.sax.EntityResolver { _, _ -> InputSource(StringReader("")) }
-            reader.parse(InputSource(StringReader(xml.trimStart('\uFEFF', ' ', '\t', '\r', '\n'))))
+            reader.parse(inputSource)
             if (!handler.sawRss) null else handler.result()
         } catch (e: Exception) {
             null

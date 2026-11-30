@@ -13,7 +13,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
-import io.ktor.http.path
+import io.ktor.http.appendPathSegments
 import io.ktor.http.takeFrom
 import kotlinx.serialization.json.encodeToJsonElement
 
@@ -33,7 +33,7 @@ class EpisodeActions(
         val response = client.httpClient.post {
             url {
                 takeFrom(client.baseUrl)
-                path("api", "2", "episodes", "${client.username}.json")
+                appendPathSegments("api", "2", "episodes", "${client.username}.json")
             }
 
             contentType(ContentType.Application.Json)
@@ -63,7 +63,7 @@ class EpisodeActions(
         val response = client.httpClient.get {
             url {
                 takeFrom(client.baseUrl)
-                path("api", "2", "episodes", "${client.username}.json")
+                appendPathSegments("api", "2", "episodes", "${client.username}.json")
             }
 
             parameter("since", since)

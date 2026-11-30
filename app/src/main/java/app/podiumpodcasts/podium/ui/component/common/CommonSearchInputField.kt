@@ -2,8 +2,10 @@ package app.podiumpodcasts.podium.ui.component.common
 
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.foundation.text.input.clearText
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -70,6 +72,16 @@ fun CommonSearchInputField(
                     else -> {
                         Icon(Icons.Rounded.Search, stringResource(R.string.common_search))
                     }
+                }
+            }
+        },
+        trailingIcon = {
+            if (textFieldState.text.isNotEmpty()) {
+                IconButton(onClick = { textFieldState.clearText() }) {
+                    Icon(
+                        Icons.Rounded.Close,
+                        contentDescription = stringResource(R.string.common_action_close)
+                    )
                 }
             }
         }

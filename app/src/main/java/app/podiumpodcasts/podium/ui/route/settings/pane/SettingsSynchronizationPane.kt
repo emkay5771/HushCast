@@ -46,6 +46,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -411,6 +412,16 @@ fun SettingsSynchronizationPane(
                             OutlinedTextField(
                                 modifier = Modifier
                                     .fillMaxWidth()
+                                    .onFocusChanged { focusState ->
+                                        val trimmed = baseUrl.value.trim()
+                                        if (!focusState.isFocused && trimmed != mBaseUrl.value) {
+                                            baseUrl.value = trimmed
+                                            scope.launch {
+                                                vm.repository.sync.setBaseUrl(trimmed)
+                                                syncVm.resetAuth()
+                                            }
+                                        }
+                                    }
                                     .animateItem(
     fadeInSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
     placementSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
@@ -440,8 +451,10 @@ fun SettingsSynchronizationPane(
                                 ),
                                 keyboardActions = KeyboardActions(
                                     onDone = {
+                                        val trimmed = baseUrl.value.trim()
+                                        baseUrl.value = trimmed
                                         scope.launch {
-                                            vm.repository.sync.setBaseUrl(baseUrl.value)
+                                            vm.repository.sync.setBaseUrl(trimmed)
                                             syncVm.resetAuth()
                                         }
                                     }
@@ -539,10 +552,17 @@ fun SettingsSynchronizationPane(
                                 modifier = Modifier.fillMaxWidth(),
                                 shapes = ButtonDefaults.shapes(),
                                 onClick = {
-                                    if(displayType.value == "gpodder") {
-                                        syncVm.gpodderLogin(context, username.value, password.value)
-                                    } else if(displayType.value == "nextcloud") {
-                                        syncVm.nextcloudLogin(context)
+                                    scope.launch {
+                                        val trimmed = baseUrl.value.trim()
+                                        baseUrl.value = trimmed
+                                        if (trimmed != mBaseUrl.value) {
+                                            vm.repository.sync.setBaseUrl(trimmed)
+                                        }
+                                        if(displayType.value == "gpodder") {
+                                            syncVm.gpodderLogin(context, username.value, password.value)
+                                        } else if(displayType.value == "nextcloud") {
+                                            syncVm.nextcloudLogin(context)
+                                        }
                                     }
                                 }
                             ) {
