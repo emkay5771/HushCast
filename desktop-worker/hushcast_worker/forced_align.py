@@ -406,10 +406,13 @@ def _is_batchable(model) -> bool:
 # ---------------------------------------------------------------------------------------------
 
 _CTC_PROFANITY_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
-    (re.compile(r"\bbul+sh[ie]t\b"), "bullshit"),
-    (re.compile(r"\bf[ua]c*k+in+g?\b"), "fucking"),
-    (re.compile(r"\bf[ua]c*k+er+s?\b"), "fucker"),
-    (re.compile(r"\bf[ua]c*k+(?:ed|t)\b"), "fucked"),
+    # Unmistakable multi-syllable/long swear sequences: safe without strict word boundaries
+    # so fast connected crosstalk ("ifukinhate") is still caught even with zero blank frames.
+    (re.compile(r"bul+sh[ie]t"), "bullshit"),
+    (re.compile(r"f[ua]c*k+in+g?"), "fucking"),
+    (re.compile(r"f[ua]c*k+er+s?"), "fucker"),
+    (re.compile(r"f[ua]c*k+(?:ed|t)"), "fucked"),
+    # Shorter roots keep word boundaries (with 20ms blank_gap_frames=1) to prevent false positives.
     (re.compile(r"\bf[ua]c*k+\b"), "fuck"),
     (re.compile(r"\bsh[ie]t+y\b"), "shitty"),
     (re.compile(r"\bsh[ie]t+in+g?\b"), "shitting"),
@@ -417,6 +420,12 @@ _CTC_PROFANITY_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bb[ie]t*ch(?:es|in+g?)?\b"), "bitch"),
     (re.compile(r"\bc[ua]nt+s?\b"), "cunt"),
 )
+
+_CTC_CONFUSABLE_WORDS: frozenset[str] = frozenset({
+    "buck", "bucking", "fox", "fork", "fudge", "funk", "duck", "ducking",
+    "tucking", "trucking", "sucking", "pluck", "plucking", "freaking", "fricking",
+    "ship", "sheet", "shoot", "shut", "shed", "chanel", "beach", "pitch", "stitch",
+})
 
 _EXISTING_PROFANITY_RE = re.compile(
     r"^(?:fuck\w*|motherfuck\w*|shit\w*|bullshit\w*|bitch\w*|asshole\w*|bastard\w*|"
@@ -431,8 +440,8 @@ def scan_ctc_profanity(
     chunk_s: float,
     ratio: float,
     *,
-    min_mean_prob: float = 0.52,
-    blank_gap_frames: int = 2,
+    min_mean_prob: float = 0.42,
+    blank_gap_frames: int = 1,
 ) -> list[WordDto]:
     """Greedy-decodes an MMS_FA CTC emission matrix `[T, V]` and returns high-confidence profanity hits."""
     if em_cpu is None or not labels:
@@ -504,9 +513,10 @@ def _apply_ctc_profanity_hits(
     ctc_hits: list[WordDto],
     word_scores: list[float],
     *,
-    low_score_threshold: float = 0.55,
+    low_score_threshold: float = 0.60,
+    confusable_score_threshold: float = 0.85,
 ) -> int:
-    """Splices corroborated CTC profanity hits into `words` (gaps or low-score substitutions only)."""
+    """Splices corroborated CTC profanity hits into `words` (gaps, low-score words, or confusables)."""
     if not ctc_hits:
         return 0
 
@@ -532,14 +542,15 @@ def _apply_ctc_profanity_hits(
             if not (hit.end <= w.start + 0.02 or hit.start >= w.end - 0.02)
         ]
         if not overlapping:
-            # Clean gap (dropped word like "What the [fuck?]" or off-mic "bullshit")
+            # Clean gap (dropped word like "What the [fuck?]" or crosstalk "I fucking hate YouTube")
             additions.append(hit)
             recovered += 1
         elif len(overlapping) == 1:
             idx = overlapping[0]
             sc = word_scores[idx] if idx < len(word_scores) else -1.0
-            # Only replace an existing word if MMS_FA scored it poorly (e.g. "Fox" vs acoustic "fuk")
-            if 0.0 <= sc < low_score_threshold and idx not in replaced:
+            norm_existing = re.sub(r"[^a-z']", "", words[idx].text.lower())
+            thresh = confusable_score_threshold if norm_existing in _CTC_CONFUSABLE_WORDS else low_score_threshold
+            if 0.0 <= sc < thresh and idx not in replaced:
                 replaced[idx] = hit
                 recovered += 1
 
