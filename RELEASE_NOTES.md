@@ -11,7 +11,6 @@
 - **Welcome to HushPod (`app.hushpod`)**: Renamed from HushCast with a new adaptive Material You icon, updated website ([hushpod.app](https://hushpod.app)), and clean internal package structure.
 - **First-launch Setup Wizard (OOBE)**: Guided onboarding in 6 languages (`en`, `de`, `es`, `fr`, `it`, `tr`) for choosing On-Device AI or a self-hosted Desktop/Modal worker, downloading models in the background over Wi-Fi, picking content filter presets, and subscribing to starter shows.
 - **Google Play Store readiness**: Split `play` / `foss` flavors, 16 KB ELF page-size alignment across all native libraries (including `whisper.cpp`, `llama.cpp` `i8mm`/`dotprod`, and `onnxruntime-android 1.22.0`), and full crash symbolication (`mapping.txt` + native debug symbols).
-- **Includes all `v1.0.58` improvements**: Streaming RSS parsing, Nextcloud/gPodder sync URL fixes, search clear button, on-device auto-chapters, on-device ad post-processing parity, ARM `i8mm` speedups, and Android 16 Live Activity notifications.
 
 ---
 
