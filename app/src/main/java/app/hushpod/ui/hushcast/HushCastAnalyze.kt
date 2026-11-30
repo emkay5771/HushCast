@@ -43,6 +43,14 @@ object HushCastAnalyze {
         val appContext = context.applicationContext
         // The worker is used only when it's switched on and has an address (same rule everywhere).
         if (HushCastPrefs.isWorkerActive(appContext)) {
+            AutoMuteDatabase.getInstance(appContext).dao().upsertStatus(
+                EpisodeAnalysisStatusEntity(
+                    episodeId = episodeId,
+                    badge = ReadinessBadge.ANALYZING.name,
+                    progressPercent = 0,
+                    stageLabel = "Queued…"
+                )
+            )
             DownloadManager.downloadEpisode(
                 context = appContext,
                 db = db,
