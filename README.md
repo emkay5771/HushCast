@@ -1,6 +1,6 @@
 # HushPod
 
-[![Website](https://img.shields.io/badge/website-hushpod.app-0f6b63?style=for-the-badge)](https://hushpod.app) ![License](https://img.shields.io/github/license/emkay5771/HushCast?style=for-the-badge) ![GitHub release (latest by date)](https://img.shields.io/github/v/release/emkay5771/HushCast?style=for-the-badge)
+[![Website](https://img.shields.io/badge/website-hushpod.app-0f6b63?style=for-the-badge)](https://hushpod.app) ![License](https://img.shields.io/github/license/emkay5771/HushPod?style=for-the-badge) ![GitHub release (latest by date)](https://img.shields.io/github/v/release/emkay5771/HushPod?style=for-the-badge)
 
 **HushPod** is a privacy-first, open-source podcast app for **Android** that automatically mutes or removes unwanted words and skips sponsor reads—using AI that runs **right on your phone**, on your **home Mac/PC**, or on your own **free-tier cloud GPU**.
 
@@ -80,7 +80,7 @@ Under the hood, HushPod runs a staged pipeline so even mid-range phones stay wit
 ## 📦 Installation
 
 ### Android App
-1. Go to the [**Releases**](https://github.com/emkay5771/HushCast/releases) page on GitHub.
+1. Go to the [**Releases**](https://github.com/emkay5771/HushPod/releases) page on GitHub.
 2. Download the latest `HushPod-*.apk` on your Android phone (`arm64-v8a`, **Android 14+ / API 34+**).
 3. Open the downloaded file and allow **Install unknown apps** if prompted.
 4. Open **HushPod → Settings → HushPod** to download the on-device AI models or pair your Desktop/Cloud Companion Worker.

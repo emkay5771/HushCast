@@ -1,6 +1,6 @@
-# HushCast Desktop & Cloud Companion Worker
+# HushPod Desktop & Cloud Companion Worker
 
-A headless LAN or cloud companion server for **HushCast** that downloads podcast episodes on your Mac (or desktop/cloud GPU machine), runs **Parakeet TDT v3 / Whisper** + `MMS_FA` forced alignment + **WeSpeaker** neural diarization + `Qwen3-Embedding-0.6B` + `ad_tagger.onnx` + `Qwen2.5-3B-Instruct`, and serves **both the exact audio file and the pre-computed analysis bundle** keyed by `fileSha256` to your Android phone.
+A headless LAN or cloud companion server for **HushPod** that downloads podcast episodes on your Mac (or desktop/cloud GPU machine), runs **Parakeet TDT v3 / Whisper** + `MMS_FA` forced alignment + **WeSpeaker** neural diarization + `Qwen3-Embedding-0.6B` + `ad_tagger.onnx` + `Qwen2.5-3B-Instruct`, and serves **both the exact audio file and the pre-computed analysis bundle** keyed by `fileSha256` to your Android phone.
 
 Because the worker downloads the episode first and pushes the exact audio bytes + analysis to the phone, **Dynamic Ad Insertion (DAI) timestamps always match 100%**, and the phone never downloads the audio twice.
 
@@ -31,7 +31,7 @@ This downloads `ggml-base.en-q5_1.bin` and `Qwen3-Embedding-0.6B-Q8_0.gguf` into
 hushcast-worker
 ```
 
-It prints your LAN URL, pairing token, and advertises `_hushcast._tcp.local.` over Bonjour/mDNS so the HushCast Android app can discover it in **Settings → HushCast → Desktop / cloud worker**.
+It prints your LAN URL, pairing token, and advertises `_hushcast._tcp.local.` over Bonjour/mDNS so the HushPod Android app can discover it in **Settings → HushPod → Desktop / cloud worker**.
 
 **HTTPS (optional):** `hushcast-worker --tls-cert cert.pem --tls-key key.pem` serves HTTPS and prints the certificate fingerprint to pin on the phone. Both flags are required together.
 
@@ -54,8 +54,8 @@ If you want to run the companion worker in the cloud on a 24 GB `bf16` NVIDIA GP
 ### 2. Clone & Install Modal CLI
 
 ```bash
-git clone https://github.com/emkay5771/HushCast.git
-cd HushCast/desktop-worker
+git clone https://github.com/emkay5771/HushPod.git
+cd HushPod/desktop-worker
 
 uv venv && source .venv/bin/activate
 uv pip install modal qrcode
