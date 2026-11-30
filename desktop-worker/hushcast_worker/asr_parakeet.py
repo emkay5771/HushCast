@@ -231,7 +231,7 @@ class ParakeetTranscriber:
                     cc = torch.cuda.get_device_capability(0)
                     vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
                     dtype = torch.bfloat16 if cc[0] >= 8 else torch.float16
-                    asr_model = asr_model.cuda().to(dtype=dtype)
+                    asr_model = asr_model.cuda()
                     self._nemo_dtype = dtype
                     env_bs = os.environ.get("HUSHCAST_PARAKEET_BATCH_SIZE", "").strip()
                     if env_bs.isdigit() and int(env_bs) > 0:
