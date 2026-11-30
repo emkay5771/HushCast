@@ -1,4 +1,4 @@
-name: Build & Release HushCast APK
+name: Build & Release HushPod APK
 
 on:
   push:
@@ -79,46 +79,28 @@ jobs:
           echo "PODCAST_INDEX_API_KEY=${{ secrets.PODCAST_INDEX_API_KEY }}" >> local.properties
           echo "PODCAST_INDEX_API_SECRET=${{ secrets.PODCAST_INDEX_API_SECRET }}" >> local.properties
 
-      - name: Decode release keystore
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          SIGNING_KEYSTORE_BASE64: ${{ secrets.SIGNING_KEYSTORE_BASE64 }}
-        run: |
-          if [ -n "$SIGNING_KEYSTORE_BASE64" ]; then
-            echo "$SIGNING_KEYSTORE_BASE64" | base64 -d > app/keystore.jks
-          fi
-
       - name: Run unit tests and lint
-        run: ./gradlew :core:automute-engine:testDebugUnitTest :app:testDebugUnitTest :app:lintDebug
+        run: ./gradlew :core:automute-engine:testDebugUnitTest :app:testPlayDebugUnitTest :app:testFossDebugUnitTest :app:lintPlayDebug :app:lintFossDebug
 
-      - name: Build Release APK (tags) or Publish APK (PR/push)
-        env:
-          SIGNING_STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
-          SIGNING_KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
-          SIGNING_KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
-        run: |
-          if [[ "${GITHUB_REF}" == refs/tags/v* ]] && [ -f app/keystore.jks ]; then
-            ./gradlew :app:assembleRelease
-          else
-            ./gradlew :app:assemblePublish
-          fi
+      # GitHub releases are always the "publish" build: app.podiumpodcasts.podium.debug,
+      # signed with the CI key, so existing installs keep updating in place.  The Play upload
+      # key (SIGNING_* secrets) is only used by release-play-aab.yml; setting it must never
+      # switch this workflow to a different package or signature.
+      - name: Build Publish APK
+        run: ./gradlew :app:assembleFossPublish
 
       - name: Prepare APK artifacts
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         run: |
           TAG_NAME="${GITHUB_REF_NAME:-main}"
           mkdir -p dist
-          if [ -f app/build/outputs/apk/release/app-release.apk ]; then
-            cp app/build/outputs/apk/release/app-release.apk "dist/HushCast-${TAG_NAME}.apk"
-          else
-            cp app/build/outputs/apk/publish/app-publish.apk "dist/HushCast-${TAG_NAME}-publish.apk"
-          fi
+          cp app/build/outputs/apk/foss/publish/app-foss-publish.apk "dist/HushPod-${TAG_NAME}-publish.apk"
 
       - name: Upload APKs as workflow artifact
         if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v4
         with:
-          name: hushcast-apks
+          name: hushpod-apks
           path: dist/*.apk
 
   publish-release:
@@ -135,7 +117,7 @@ jobs:
       - name: Download APKs
         uses: actions/download-artifact@v4
         with:
-          name: hushcast-apks
+          name: hushpod-apks
           path: dist
 
       - name: Publish GitHub Release
@@ -146,20 +128,20 @@ jobs:
             awk '/^---$/{exit} {print}' RELEASE_NOTES.md > /tmp/release_notes.md
           else
             cat <<'EOF' > /tmp/release_notes.md
-          HushCast Android APK (`arm64-v8a`, Android 14+ / API 34+).
+          HushPod Android APK (`arm64-v8a`, Android 14+ / API 34+).
 
           ### First-Time Setup
-          1. Download `HushCast-${GITHUB_REF_NAME}.apk` on your Android phone and install it.
-          2. Open **Settings → HushCast** to download the on-device AI models over Wi-Fi.
+          1. Download `HushPod-${GITHUB_REF_NAME}-publish.apk` on your Android phone and install it.
+          2. Follow the setup wizard (or open **Settings → HushPod**) to download the on-device AI models over Wi-Fi.
           EOF
           fi
           if gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
             gh release upload "${GITHUB_REF_NAME}" dist/*.apk --clobber
             gh release edit "${GITHUB_REF_NAME}" \
-              --title "HushCast ${GITHUB_REF_NAME}" \
+              --title "HushPod ${GITHUB_REF_NAME}" \
               --notes-file /tmp/release_notes.md
           else
             gh release create "${GITHUB_REF_NAME}" dist/*.apk \
-              --title "HushCast ${GITHUB_REF_NAME}" \
+              --title "HushPod ${GITHUB_REF_NAME}" \
               --notes-file /tmp/release_notes.md
           fi

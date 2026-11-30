@@ -96,6 +96,7 @@ class DesktopJobRequest(BaseModel):
     feedChaptersType: Optional[str] = None
     force: bool = False
     reprocessStage: Optional[str] = None
+    maxDurationSec: Optional[int] = Field(default=None, ge=1)
 
 
 class DesktopJobResponse(BaseModel):

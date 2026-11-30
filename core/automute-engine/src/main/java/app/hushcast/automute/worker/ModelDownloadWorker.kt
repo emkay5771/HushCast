@@ -40,17 +40,48 @@ class ModelDownloadWorker(
             setForeground(createForegroundInfo("Preparing model download…", 0))
         }
 
+        // Overall progress for screens that watch this work (the setup wizard): files already on
+        // disk, plus files finished in this run, plus the file in progress.  Reported at most
+        // every ~2 MB so WorkManager's progress table isn't written on every network chunk.
+        val baselineBytes = manager.totalDownloadedBytes()
+        var finishedBytes = 0L
+        var currentModel: String? = null
+        var currentModelTotal = 0L
+        var lastReportedBytes = -1L
+        var lastNotifiedPct = -1
+        var lastNotifiedModel: String? = null
+
         return try {
             withContext(Dispatchers.IO) {
                 manager.ensureAllModels(
                     shouldAbort = shouldAbort,
                     includeAdModels = includeAdModels
                 ) { p ->
+                    if (currentModel != null && p.modelName != currentModel) {
+                        finishedBytes += currentModelTotal
+                    }
+                    currentModel = p.modelName
+                    currentModelTotal = p.totalBytes
+                    val overall = baselineBytes + finishedBytes + p.bytesDownloaded
+                    if (lastReportedBytes < 0L || overall - lastReportedBytes >= PROGRESS_STEP_BYTES ||
+                        (p.totalBytes > 0L && p.bytesDownloaded >= p.totalBytes)
+                    ) {
+                        lastReportedBytes = overall
+                        runCatching { setProgressAsync(workDataOf(KEY_BYTES_DONE to overall)) }
+                    }
                     val pct = if (p.totalBytes > 0L) {
                         ((p.bytesDownloaded * 100L) / p.totalBytes).toInt().coerceIn(0, 100)
                     } else 0
-                    runCatching {
-                        setForegroundAsync(createForegroundInfo(p.modelName, pct))
+                    // Only when the shown percentage (or the file) changes.  This callback runs
+                    // for every network chunk, and each setForegroundAsync is handled on the main
+                    // thread: calling it every time flooded the main thread (thousands of
+                    // notification updates a second) and froze whatever screen was open.
+                    if (pct != lastNotifiedPct || p.modelName != lastNotifiedModel) {
+                        lastNotifiedPct = pct
+                        lastNotifiedModel = p.modelName
+                        runCatching {
+                            setForegroundAsync(createForegroundInfo(p.modelName, pct))
+                        }
                     }
                 }
             }
@@ -104,10 +135,19 @@ class ModelDownloadWorker(
         const val NOTIFICATION_ID = 41010
         const val KEY_INCLUDE_AD_MODELS = "include_ad_models"
 
+        /** Progress key: bytes of all models on disk so far (see doWork). */
+        const val KEY_BYTES_DONE = "bytes_done"
+        private const val PROGRESS_STEP_BYTES = 2L * 1024L * 1024L
+
+        /**
+         * @param policy REPLACE restarts the download (it resumes from the partial file);
+         * KEEP leaves one that is already queued or running alone.
+         */
         fun enqueue(
             context: Context,
             includeAdModels: Boolean = true,
-            allowMetered: Boolean = false
+            allowMetered: Boolean = false,
+            policy: ExistingWorkPolicy = ExistingWorkPolicy.REPLACE
         ) {
             val networkType = if (allowMetered) NetworkType.CONNECTED else NetworkType.UNMETERED
             val request = OneTimeWorkRequestBuilder<ModelDownloadWorker>()
@@ -123,7 +163,7 @@ class ModelDownloadWorker(
 
             WorkManager.getInstance(context).enqueueUniqueWork(
                 UNIQUE_NAME,
-                ExistingWorkPolicy.REPLACE,
+                policy,
                 request
             )
         }

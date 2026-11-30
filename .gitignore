@@ -24,3 +24,14 @@ local.properties
 /fastlane/README.md
 
 *.jks
+
+# Python / Cloud Gateway
+.env
+.env.*
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+*.db
+*.sqlite3

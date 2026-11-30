@@ -43,6 +43,13 @@ object DesktopWorkerClient {
         explicitNulls = false
     }
 
+    /**
+     * Optional hook wired by [CloudEntitlementRepository] / [HushCastBillingGraph] to refresh
+     * the HushCast Cloud JWT when a worker call receives HTTP 401.
+     */
+    @Volatile
+    var cloudTokenRefresher: (suspend () -> String?)? = null
+
     private fun defaultTimeoutMs(normalizedUrl: String): Int =
         if (normalizedUrl.startsWith("https://", ignoreCase = true)) 60_000 else 15_000
 
@@ -203,13 +210,23 @@ object DesktopWorkerClient {
         }
     }
 
-    class DesktopWorkerJobException(
+    open class DesktopWorkerJobException(
         message: String,
         val errorCode: String? = null,
         val retryable: Boolean = true,
         /** The worker's own words (errorMessage, else stageLabel), for the episode row (V10). */
         val reason: String? = null
     ) : IllegalStateException(message)
+
+    class QuotaExceededException(
+        val remainingSeconds: Int = 0,
+        message: String = "Cloud quota exceeded"
+    ) : DesktopWorkerJobException(
+        message = message,
+        errorCode = "QUOTA_EXCEEDED",
+        retryable = false,
+        reason = message
+    )
 
     /**
      * Polls job status with long-polling (?waitMs=&sinceRev=), HTTP 404 auto-resubmit (V2),
@@ -251,6 +268,8 @@ object DesktopWorkerClient {
                 res
             } catch (c: CancellationException) {
                 throw c
+            } catch (q: QuotaExceededException) {
+                throw q
             } catch (t: Throwable) {
                 // V2: If job disappeared (HTTP 404, e.g. container restart), resubmit once if available
                 if (t.message?.contains("HTTP 404") == true && resubmitRequest != null && !resubmitted) {
@@ -372,19 +391,32 @@ object DesktopWorkerClient {
         destFile.parentFile?.mkdirs()
         val tmpFile = File(destFile.parentFile, "${destFile.name}.part")
         val existingLen = if (tmpFile.exists()) tmpFile.length() else 0L
-        val conn = openConnection("${normalizeUrl(baseUrl)}/v1/episodes/$expectedSha256/audio", token, 30_000, certFingerprint)
-        if (existingLen > 0L) {
-            conn.setRequestProperty("Range", "bytes=$existingLen-")
-            conn.setRequestProperty("If-Range", "\"$expectedSha256\"")
-        }
-        try {
-            val code = conn.responseCode
-            if (code == 416 && existingLen > 0L) {
-                // Already complete on disk; verify SHA below
-            } else if (code !in 200..299) {
-                throw IllegalStateException("Desktop audio download failed: HTTP $code")
+        var activeToken = token
+        var retriedAuth = false
+        while (true) {
+            val conn = openConnection("${normalizeUrl(baseUrl)}/v1/episodes/$expectedSha256/audio", activeToken, 30_000, certFingerprint)
+            if (existingLen > 0L) {
+                conn.setRequestProperty("Range", "bytes=$existingLen-")
+                conn.setRequestProperty("If-Range", "\"$expectedSha256\"")
             }
-            val isPartial = code == 206
+            try {
+                val code = conn.responseCode
+                if (code == 401 && !retriedAuth) {
+                    val refreshed = cloudTokenRefresher?.let { refresher ->
+                        runCatching { refresher() }.getOrNull()
+                    }?.takeIf { it.isNotBlank() }
+                    if (refreshed != null) {
+                        retriedAuth = true
+                        activeToken = refreshed
+                        continue
+                    }
+                }
+                if (code == 416 && existingLen > 0L) {
+                    // Already complete on disk; verify SHA below
+                } else if (code !in 200..299) {
+                    throw IllegalStateException("Desktop audio download failed: HTTP $code")
+                }
+                val isPartial = code == 206
             val baseOffset = if (isPartial) existingLen else 0L
             val contentLen = conn.contentLengthLong.coerceAtLeast(0L)
             val total = if (contentLen > 0L) baseOffset + contentLen else 0L
@@ -417,8 +449,10 @@ object DesktopWorkerClient {
                 tmpFile.copyTo(destFile, overwrite = true)
                 tmpFile.delete()
             }
+            break
         } finally {
             conn.disconnect()
+        }
         }
     }
 
@@ -554,19 +588,46 @@ object DesktopWorkerClient {
         return conn
     }
 
-    private fun getText(
+    @kotlinx.serialization.Serializable
+    private data class QuotaErrorBody(
+        val error: String = "",
+        val remainingSeconds: Int = 0,
+        val message: String? = null
+    )
+
+    private fun throwForHttpError(code: Int, url: String, text: String): Nothing {
+        if (code == 402) {
+            val parsed = runCatching { json.decodeFromString<QuotaErrorBody>(text) }.getOrNull()
+            val remaining = parsed?.remainingSeconds ?: 0
+            val msg = parsed?.message?.takeIf { it.isNotBlank() }
+                ?: "Cloud quota exceeded ($remaining seconds remaining)"
+            throw QuotaExceededException(remainingSeconds = remaining, message = msg)
+        }
+        throw IllegalStateException("HTTP $code from $url: $text")
+    }
+
+    private suspend fun getText(
         url: String,
         token: String,
         certFingerprint: String = "",
-        timeoutMs: Int = 15_000
+        timeoutMs: Int = 15_000,
+        canRetryAuth: Boolean = true
     ): String {
         val conn = openConnection(url, token, timeoutMs, certFingerprint)
         try {
             val code = conn.responseCode
+            if (code == 401 && canRetryAuth) {
+                val refreshed = cloudTokenRefresher?.let { refresher ->
+                    runCatching { refresher() }.getOrNull()
+                }?.takeIf { it.isNotBlank() }
+                if (refreshed != null) {
+                    return getText(url, refreshed, certFingerprint, timeoutMs, canRetryAuth = false)
+                }
+            }
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code from $url: $text")
+                throwForHttpError(code, url, text)
             }
             return text
         } finally {
@@ -574,12 +635,13 @@ object DesktopWorkerClient {
         }
     }
 
-    private fun postJson(
+    private suspend fun postJson(
         url: String,
         token: String,
         jsonBody: String,
         certFingerprint: String = "",
-        timeoutMs: Int = 15_000
+        timeoutMs: Int = 15_000,
+        canRetryAuth: Boolean = true
     ): String {
         val conn = openConnection(url, token, timeoutMs, certFingerprint)
         try {
@@ -588,10 +650,18 @@ object DesktopWorkerClient {
             conn.setRequestProperty("Content-Type", "application/json; charset=utf-8")
             conn.outputStream.use { it.write(jsonBody.toByteArray(Charsets.UTF_8)) }
             val code = conn.responseCode
+            if (code == 401 && canRetryAuth) {
+                val refreshed = cloudTokenRefresher?.let { refresher ->
+                    runCatching { refresher() }.getOrNull()
+                }?.takeIf { it.isNotBlank() }
+                if (refreshed != null) {
+                    return postJson(url, refreshed, jsonBody, certFingerprint, timeoutMs, canRetryAuth = false)
+                }
+            }
             val stream = if (code in 200..299) conn.inputStream else conn.errorStream
             val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
             if (code !in 200..299) {
-                throw IllegalStateException("HTTP $code from $url: $text")
+                throwForHttpError(code, url, text)
             }
             return text
         } finally {

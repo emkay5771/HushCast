@@ -6,6 +6,6 @@
    See https://developer.android.com/about/versions/12/backup-restore
 -->
 <full-backup-content>
-    <exclude domain="sharedpref" path="hushcast_prefs.xml"/>
+    <exclude domain="sharedpref" path="hushcast_engine_prefs.xml"/>
     <exclude domain="file" path="datastore/"/>
 </full-backup-content>

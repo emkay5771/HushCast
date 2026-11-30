@@ -76,6 +76,8 @@ def _infer_stage(state: JobState, label: str) -> JobStage:
 def _classify_error(exc: Exception) -> tuple[str, bool]:
     msg = str(exc).lower()
     name = type(exc).__name__
+    if "duration_limit_exceeded" in msg or "duration limit exceeded" in msg:
+        return ("DURATION_LIMIT_EXCEEDED", False)
     if "404" in msg or "403" in msg or "401" in msg or "400" in msg or "invalid" in msg or "ssrf" in msg:
         return ("PERMANENT_FETCH_ERROR", False)
     if "filenotfound" in name.lower() or "missing model" in msg:

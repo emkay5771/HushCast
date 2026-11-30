@@ -302,6 +302,8 @@ object SettingsKeys {
     val HUSHCAST_AD_POLICY_MODE = stringPreferencesKey("hushcast_ad_policy_mode")
     val HUSHCAST_AD_AUTO_SKIP_SCOPE = stringPreferencesKey("hushcast_ad_auto_skip_scope")
     val HUSHCAST_SETUP_COMPLETED = booleanPreferencesKey("hushcast_setup_completed")
+    val OOBE_COMPLETED = booleanPreferencesKey("oobe_completed")
+    val OOBE_UPGRADE_CHECKED = booleanPreferencesKey("oobe_upgrade_checked")
     val HUSHCAST_SHIELD_HINT_SEEN = booleanPreferencesKey("hushcast_shield_hint_seen")
     val HUSHCAST_AUTO_DOWNLOAD_UP_NEXT = booleanPreferencesKey("hushcast_auto_download_up_next")
     val HUSHCAST_FAST_MODEL = booleanPreferencesKey("hushcast_fast_model")
@@ -1056,6 +1058,35 @@ class SettingsRepository(val context: Context) {
             preferences[SettingsKeys.HUSHCAST_SETUP_COMPLETED] = completed
         }
 
+        val oobeCompleted: Flow<Boolean> = dataStore.data.map { preferences ->
+            resolveOobeCompleted(
+                oobeCompleted = preferences[SettingsKeys.OOBE_COMPLETED],
+                legacySetupCompleted = preferences[SettingsKeys.HUSHCAST_SETUP_COMPLETED]
+            )
+        }
+
+        /**
+         * Runs once, on the first start of a version that has the setup wizard.  An existing
+         * user (the app was updated, not freshly installed, and was really used) already has
+         * their settings, so the app is marked as set up and never shows them the wizard.  The
+         * old "setup completed" flag can't tell: no code has written it since 1.0.28.
+         */
+        suspend fun markOobeDoneForUpdatedInstallOnce(isExistingUser: Boolean) =
+            dataStore.edit { preferences ->
+                if (preferences[SettingsKeys.OOBE_UPGRADE_CHECKED] == true) return@edit
+                preferences[SettingsKeys.OOBE_UPGRADE_CHECKED] = true
+                if (shouldSkipOobeForUpdatedInstall(preferences[SettingsKeys.OOBE_COMPLETED], isExistingUser)) {
+                    preferences[SettingsKeys.OOBE_COMPLETED] = true
+                }
+            }
+
+        suspend fun setOobeCompleted(completed: Boolean) = dataStore.edit { preferences ->
+            preferences[SettingsKeys.OOBE_COMPLETED] = completed
+            if (completed) {
+                preferences[SettingsKeys.HUSHCAST_SETUP_COMPLETED] = true
+            }
+        }
+
         val shieldHintSeen: Flow<Boolean> = dataStore.data.map { preferences ->
             preferences[SettingsKeys.HUSHCAST_SHIELD_HINT_SEEN] ?: false
         }
@@ -1367,3 +1398,14 @@ class SettingsRepository(val context: Context) {
         }
     }
 }
+
+/** True when an existing user's install has never recorded the wizard either way: skip it. */
+internal fun shouldSkipOobeForUpdatedInstall(
+    oobeCompleted: Boolean?,
+    isExistingUser: Boolean
+): Boolean = oobeCompleted == null && isExistingUser
+
+internal fun resolveOobeCompleted(
+    oobeCompleted: Boolean?,
+    legacySetupCompleted: Boolean?
+): Boolean = oobeCompleted ?: legacySetupCompleted ?: false

@@ -19,6 +19,11 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.adaptive.ExperimentalMaterial3AdaptiveApi
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.navigation3.runtime.NavBackStack
 import androidx.navigation3.runtime.NavEntry
@@ -40,6 +45,7 @@ import app.podiumpodcasts.podium.ui.route.importing.OpmlImportingRoute
 import app.podiumpodcasts.podium.ui.route.library.LibraryRoute
 import app.podiumpodcasts.podium.ui.route.licenses.LicensesRoute
 import app.podiumpodcasts.podium.ui.route.list.ListRoute
+import app.podiumpodcasts.podium.ui.route.oobe.OobeRoute
 import app.podiumpodcasts.podium.ui.route.restore.RestoreRoute
 import app.podiumpodcasts.podium.ui.route.settings.SettingsRoute
 import kotlinx.serialization.Serializable
@@ -85,6 +91,9 @@ data object Restore : PodiumNavKey(showNavBar = false, showMediaPlayer = false)
 
 @Serializable
 data object OpmlImporting : PodiumNavKey(showNavBar = false, showMediaPlayer = false)
+
+@Serializable
+data object Oobe : PodiumNavKey(showNavBar = false, showMediaPlayer = false)
 
 /** I14: the library search, opened from Home's top bar. */
 @Serializable
@@ -310,6 +319,10 @@ fun Navigation(
                             onOpenPane(
                                 app.podiumpodcasts.podium.ui.DetailPaneKey.SettingsKey(it)
                             )
+                        },
+                        onReplayOobe = {
+                            onClosePane()
+                            backStack.add(Oobe)
                         }
                     ) {
                         onClosePane()
@@ -331,6 +344,38 @@ fun Navigation(
                     OpmlImportingRoute {
                         backStack.removeLastOrNull()
                     }
+                }
+
+                is Oobe -> NavEntry(key) {
+                    var showCloudPaywall by remember { mutableStateOf(false) }
+                    var cloudPlanActivatedSignal by remember { mutableIntStateOf(0) }
+                    var cloudLocalFreeSignal by remember { mutableIntStateOf(0) }
+                    OobeRoute(
+                        onComplete = {
+                            if (backStack.size > 1) {
+                                backStack.removeLastOrNull()
+                            } else {
+                                backStack.clear()
+                                backStack.add(startKey)
+                            }
+                        },
+                        onOpenCloudPaywall = { showCloudPaywall = true },
+                        onImportOpml = { backStack.add(OpmlImporting) },
+                        cloudPlanActivatedSignal = cloudPlanActivatedSignal,
+                        cloudLocalFreeSignal = cloudLocalFreeSignal
+                    )
+                    app.podiumpodcasts.podium.billing.PaywallSheet(
+                        visible = showCloudPaywall,
+                        onDismiss = { showCloudPaywall = false },
+                        onPlanActivated = {
+                            cloudPlanActivatedSignal++
+                            showCloudPaywall = false
+                        },
+                        onSelectLocalFree = {
+                            cloudLocalFreeSignal++
+                            showCloudPaywall = false
+                        }
+                    )
                 }
 
 

@@ -10,6 +10,7 @@ import androidx.room.Room
 import androidx.work.WorkManager
 import app.hushcast.automute.engine.DownloadAnalysisMethod
 import app.hushcast.automute.engine.HushCastPrefs
+import app.hushcast.automute.engine.WorkerMode
 import app.hushcast.automute.storage.AutoMuteDatabase
 import app.podiumpodcasts.podium.api.db.ALL_MIGRATIONS
 import app.podiumpodcasts.podium.api.db.AppDatabase
@@ -127,8 +128,9 @@ class DatabaseManager {
                     fastModelEnabled = HushCastPrefs.isFastModelEnabled(appCtx),
                     fastAttentionEnabled = HushCastPrefs.isFastAttentionEnabled(appCtx),
                     analyzeOnlyWhileCharging = HushCastPrefs.isAnalyzeOnlyWhileCharging(appCtx),
-                    desktopWorkerEnabled = HushCastPrefs.isDesktopWorkerEnabled(appCtx),
-                    desktopWorkerUrl = HushCastPrefs.getDesktopWorkerUrl(appCtx),
+                    // The user's own worker only: a backup never carries HushCast Cloud's URL.
+                    desktopWorkerEnabled = HushCastPrefs.getWorkerMode(appCtx) == WorkerMode.SELF_HOSTED,
+                    desktopWorkerUrl = HushCastPrefs.getSelfHostedWorkerUrl(appCtx),
                     desktopWorkerToken = "",
                     desktopWorkerFingerprint = HushCastPrefs.getDesktopWorkerFingerprint(appCtx),
                     autoDownloadMethod = HushCastPrefs.getAutoDownloadMethod(appCtx).name,
@@ -324,12 +326,21 @@ class DatabaseManager {
                         HushCastPrefs.setFastModelEnabled(appCtx, cfg.fastModelEnabled)
                         HushCastPrefs.setFastAttentionEnabled(appCtx, cfg.fastAttentionEnabled)
                         HushCastPrefs.setAnalyzeOnlyWhileCharging(appCtx, cfg.analyzeOnlyWhileCharging)
-                        HushCastPrefs.setDesktopWorkerEnabled(appCtx, cfg.desktopWorkerEnabled)
+                        // Save the worker's address first, then pick the mode, so a restore can
+                        // only ever select the user's own worker (never HushCast Cloud).
                         HushCastPrefs.setDesktopWorkerUrl(appCtx, cfg.desktopWorkerUrl)
                         if (cfg.desktopWorkerToken.isNotBlank()) {
                             HushCastPrefs.setDesktopWorkerToken(appCtx, cfg.desktopWorkerToken)
                         }
                         HushCastPrefs.setDesktopWorkerFingerprint(appCtx, cfg.desktopWorkerFingerprint)
+                        HushCastPrefs.setWorkerMode(
+                            appCtx,
+                            if (cfg.desktopWorkerEnabled && cfg.desktopWorkerUrl.isNotBlank()) {
+                                WorkerMode.SELF_HOSTED
+                            } else {
+                                WorkerMode.OFF
+                            }
+                        )
                         runCatching {
                             DownloadAnalysisMethod.valueOf(cfg.autoDownloadMethod)
                         }.getOrNull()?.let { method ->

@@ -15,6 +15,7 @@ Quickstart:
 """
 
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -286,6 +287,60 @@ def _sha256_file(path: Path) -> str:
                 break
             h.update(chunk)
     return h.hexdigest()
+
+
+def _probe_audio_duration_sec(audio_path: Path) -> Optional[float]:
+    """Return audio duration in seconds using PyAV or ffprobe, or None if unavailable."""
+    try:
+        import av  # type: ignore
+
+        with av.open(str(audio_path)) as container:
+            if container.duration is not None:
+                return float(container.duration) / float(av.time_base)
+            for stream in container.streams:
+                if stream.type == "audio" and stream.duration is not None and stream.time_base is not None:
+                    return float(stream.duration * stream.time_base)
+    except Exception:
+        pass
+    try:
+        import subprocess
+
+        proc = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "default=noprint_wrappers=1:nokey=1",
+                str(audio_path),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        if proc.returncode == 0 and proc.stdout.strip():
+            return float(proc.stdout.strip())
+    except Exception:
+        pass
+    return None
+
+
+def _effective_max_duration_sec(req_max: Optional[int]) -> Optional[int]:
+    env_raw = (os.environ.get("HUSHCAST_MAX_DURATION_SEC") or "").strip()
+    env_max: Optional[int] = None
+    if env_raw:
+        try:
+            parsed = int(env_raw)
+            if parsed > 0:
+                env_max = parsed
+        except ValueError:
+            env_max = None
+    if req_max is not None and env_max is not None:
+        return min(req_max, env_max)
+    return req_max if req_max is not None else env_max
 
 
 def _ensure_models() -> dict[str, Any]:
@@ -738,6 +793,11 @@ class GpuWorker:
             download_s = time.monotonic() - t_dl_start
             _update_state(force=True, fileSha256=sha256)
 
+            try:
+                volume.reload()
+            except Exception:
+                log.debug("Best-effort volume.reload() skipped before bundle lookup", exc_info=True)
+            self.cache.reload_index_if_changed()
             existing = None if req.force else self.cache.get_bundle(sha256)
             if existing is not None and existing.pipelineVersion >= PIPELINE_VERSION:
                 _update_state(
@@ -751,6 +811,14 @@ class GpuWorker:
                     etaSec=0,
                 )
                 return
+
+            max_dur = _effective_max_duration_sec(req.maxDurationSec)
+            if max_dur is not None:
+                probed_dur = _probe_audio_duration_sec(audio_path)
+                if probed_dur is not None and probed_dur > max_dur:
+                    raise RuntimeError(
+                        f"DURATION_LIMIT_EXCEEDED: Audio duration {probed_dur:.1f}s exceeds limit of {max_dur}s"
+                    )
 
             ml_start_mono = time.monotonic()
             bundle, emb_2d = self.backend.analyze_with_embeddings(
@@ -925,6 +993,7 @@ def fastapi_app():
         DesktopHealthResponse,
         DesktopJobRequest,
         DesktopJobResponse,
+        DesktopSearchRequest,
         DesktopSearchResponse,
         JobStage,
         JobState,
@@ -937,9 +1006,10 @@ def fastapi_app():
     )
     log = logging.getLogger("hushcast_worker.modal")
     token = (os.environ.get("HUSHCAST_WORKER_TOKEN") or "").strip()
-    if not token:
+    gateway_secret = (os.environ.get("HUSHCAST_GATEWAY_SECRET") or "").strip()
+    if not token and not gateway_secret:
         raise RuntimeError(
-            "HUSHCAST_WORKER_TOKEN secret is empty or missing. "
+            "HUSHCAST_WORKER_TOKEN or HUSHCAST_GATEWAY_SECRET must be set. "
             "Run: modal secret create hushcast-token HUSHCAST_WORKER_TOKEN=<token>"
         )
 
@@ -953,11 +1023,27 @@ def fastapi_app():
     )
     web.add_middleware(GZipMiddleware, minimum_size=1024)
 
-    def _require_auth(authorization: Optional[str] = Header(default=None)) -> None:
-        if not authorization or not authorization.startswith("Bearer "):
-            raise HTTPException(status_code=401, detail="Missing bearer token")
-        if authorization.removeprefix("Bearer ").strip() != token:
-            raise HTTPException(status_code=401, detail="Invalid bearer token")
+    def _constant_time_eq(a: str, b: str) -> bool:
+        return hmac.compare_digest(a.encode("utf-8"), b.encode("utf-8"))
+
+    def _require_auth(
+        authorization: Optional[str] = Header(default=None),
+        x_hushcast_token: Optional[str] = Header(default=None, alias="X-HushCast-Token"),
+        x_hushcast_gateway_secret: Optional[str] = Header(default=None, alias="X-HushCast-Gateway-Secret"),
+    ) -> None:
+        if gateway_secret and x_hushcast_gateway_secret:
+            if _constant_time_eq(x_hushcast_gateway_secret.strip(), gateway_secret):
+                return
+        if token and x_hushcast_token:
+            if _constant_time_eq(x_hushcast_token.strip(), token):
+                return
+        if authorization and authorization.startswith("Bearer "):
+            presented = authorization.removeprefix("Bearer ").strip()
+            if token and _constant_time_eq(presented, token):
+                return
+            if gateway_secret and _constant_time_eq(presented, gateway_secret):
+                return
+        raise HTTPException(status_code=401, detail="Invalid or missing credentials")
 
     @web.get("/v1/health", response_model=DesktopHealthResponse)
     async def health() -> DesktopHealthResponse:
@@ -1134,12 +1220,16 @@ def fastapi_app():
                 log.warning("Volume commit after audio delete failed", exc_info=True)
         return Response(status_code=204)
 
-    @web.get("/v1/search", response_model=DesktopSearchResponse)
-    def search(q: str = Query(min_length=2), limit: int = Query(default=20, ge=1, le=100), _: None = Depends(_require_auth)) -> DesktopSearchResponse:
-        _try_volume_reload("search")
-        cache.reload_index_if_changed()
-        q_vec = GpuWorker().embed_query.remote(q)
-        return DesktopSearchResponse(query=q, hits=cache.semantic_search(q_vec, top_k=limit))
+    @web.post("/v1/search", response_model=DesktopSearchResponse)
+    async def search(req: DesktopSearchRequest = Body(...), _: None = Depends(_require_auth)) -> DesktopSearchResponse:
+        q = req.query.strip()
+        if not q:
+            return DesktopSearchResponse(query=req.query, hits=[])
+        await asyncio.to_thread(_try_volume_reload, "search")
+        await asyncio.to_thread(cache.reload_index_if_changed)
+        q_vec = await _call_maybe_async(GpuWorker().embed_query.remote, q)
+        hits = await asyncio.to_thread(cache.semantic_search, q_vec, req.topK)
+        return DesktopSearchResponse(query=req.query, hits=hits)
 
     return web
 

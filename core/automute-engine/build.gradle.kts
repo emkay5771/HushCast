@@ -17,7 +17,13 @@ android {
         }
         externalNativeBuild {
             cmake {
-                arguments += listOf("-DANDROID_STL=c++_shared")
+                arguments += listOf(
+                    "-DANDROID_STL=c++_shared",
+                    // 16 KB page alignment for whisper/llama .so files: Google Play requires
+                    // it for apps targeting Android 15+ (updates without it are blocked from
+                    // Feb 1, 2027).  NDK r28+ does this by default.
+                    "-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON"
+                )
             }
         }
     }

@@ -29,6 +29,7 @@ import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import app.podiumpodcasts.podium.background.PlaybackService
 import app.podiumpodcasts.podium.manager.DatabaseManager
+import app.podiumpodcasts.podium.ui.LocalOobeCompleted
 import app.podiumpodcasts.podium.ui.LocalStartupDestination
 import app.podiumpodcasts.podium.ui.extractDeepLink
 import app.podiumpodcasts.podium.ui.navigation.parseStartupDestination
@@ -37,9 +38,11 @@ import app.podiumpodcasts.podium.ui.helper.LocalSettingsRepository
 import app.podiumpodcasts.podium.ui.vm.MediaPlayerViewModel
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.net.InetAddress
 import java.net.URI
@@ -71,6 +74,7 @@ class AppActivity : ComponentActivity() {
 
     /** S3: the startup destination, read off the main thread before the first frame. */
     private var startupDestination by mutableStateOf<NavKey?>(null)
+    private var oobeCompleted by mutableStateOf<Boolean?>(null)
 
     /** S3: true once the first frames with the real settings have been composed. */
     @Volatile
@@ -84,10 +88,17 @@ class AppActivity : ComponentActivity() {
         splashScreen.setKeepOnScreenCondition { !uiReady }
 
         lifecycleScope.launch {
-            val raw = withTimeoutOrNull(STARTUP_SETTINGS_TIMEOUT_MS) {
-                settingsRepository.appearance.startupDestination.first()
-            }
+            val (raw, oobeDone) = withTimeoutOrNull(STARTUP_SETTINGS_TIMEOUT_MS) {
+                // Existing users updating to this version keep their settings and skip the wizard.
+                settingsRepository.hushCast.markOobeDoneForUpdatedInstallOnce(
+                    isUpdatedInstall() && hasExistingUse()
+                )
+                val dest = settingsRepository.appearance.startupDestination.first()
+                val done = settingsRepository.hushCast.oobeCompleted.first()
+                dest to done
+            } ?: (null to true)
             startupDestination = parseStartupDestination(raw)
+            oobeCompleted = oobeDone
         }
         lifecycleScope.launch {
             // Never keep the splash forever, whatever happens to the settings read.
@@ -109,19 +120,23 @@ class AppActivity : ComponentActivity() {
             }
 
             val startKey = startupDestination ?: return@setContent
+            val isOobeCompleted = oobeCompleted ?: return@setContent
             LaunchedEffect(Unit) {
                 // Let the theme and grid settings (already cached by DataStore) reach the
                 // composition before the splash goes away.
                 withFrameNanos { }
                 withFrameNanos { }
                 uiReady = true
-                requestNotificationPermissionIfNeeded()
+                if (isOobeCompleted) {
+                    requestNotificationPermissionIfNeeded()
+                }
             }
 
             CompositionLocalProvider(
                 LocalDatabase provides db,
                 LocalSettingsRepository provides settingsRepository,
-                LocalStartupDestination provides startKey
+                LocalStartupDestination provides startKey,
+                LocalOobeCompleted provides isOobeCompleted
             ) {
                 PodiumApp(deepLink)
 
@@ -137,11 +152,16 @@ class AppActivity : ComponentActivity() {
                         confirmButton = {
                             Button(
                                 onClick = {
-                                    app.hushcast.automute.engine.HushCastPrefs.setDesktopWorkerEnabled(this@AppActivity, true)
+                                    // Address and token first, then the mode: pairing always means
+                                    // the computer named in this dialog, never HushCast Cloud.
                                     app.hushcast.automute.engine.HushCastPrefs.setDesktopWorkerUrl(this@AppActivity, pairing.url)
                                     if (pairing.token.isNotBlank()) {
                                         app.hushcast.automute.engine.HushCastPrefs.setDesktopWorkerToken(this@AppActivity, pairing.token)
                                     }
+                                    app.hushcast.automute.engine.HushCastPrefs.setWorkerMode(
+                                        this@AppActivity,
+                                        app.hushcast.automute.engine.WorkerMode.SELF_HOSTED
+                                    )
                                     pendingPairing = null
                                 }
                             ) {
@@ -235,6 +255,29 @@ class AppActivity : ComponentActivity() {
             host = host,
             token = token
         )
+    }
+
+    /**
+     * True when this app was updated rather than freshly installed.  If the package manager
+     * can't tell, assume an update: skipping the wizard is harmless, resetting a user's
+     * settings is not.
+     */
+    private fun isUpdatedInstall(): Boolean = runCatching {
+        val info = packageManager.getPackageInfo(packageName, 0)
+        info.firstInstallTime != info.lastUpdateTime
+    }.getOrDefault(true)
+
+    /**
+     * Signs the app was really used before this update: subscriptions, a paired computer or
+     * changed word filters.  An app that was updated but never used (installed and left
+     * unopened, or its data cleared) still gets the wizard.  Settings written at startup by
+     * migrations don't count.
+     */
+    private suspend fun hasExistingUse(): Boolean = withContext(Dispatchers.IO) {
+        runCatching { db.podcasts().get(limit = 1, offset = 0).isNotEmpty() }.getOrDefault(false) ||
+            app.hushcast.automute.engine.HushCastPrefs.getSelfHostedWorkerUrl(this@AppActivity).isNotBlank() ||
+            app.hushcast.automute.engine.HushCastPrefs.getFilterSettings(this@AppActivity) !=
+            app.hushcast.automute.matcher.FilterSettings()
     }
 
     private fun requestNotificationPermissionIfNeeded() {

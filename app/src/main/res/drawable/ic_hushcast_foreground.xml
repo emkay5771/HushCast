@@ -4,50 +4,48 @@
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <!-- Outer podcast broadcast waves (soft lavender) -->
+    <!-- Mathematically concentric broadcast waves centered at (54, 54) -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M34.5,38.5 A25,25 0 0,0 34.5,69.5"
-        android:strokeColor="#FFDCD2FF"
+        android:pathData="M36.2,41.07 A22,22 0 0,0 36.2,66.93"
+        android:strokeColor="#FFA7F3D0"
         android:strokeLineCap="round"
-        android:strokeWidth="3.2" />
+        android:strokeWidth="4.8" />
     <path
         android:fillColor="#00000000"
-        android:pathData="M73.5,38.5 A25,25 0 0,1 73.5,69.5"
-        android:strokeColor="#FFDCD2FF"
+        android:pathData="M71.8,41.07 A22,22 0 0,1 71.8,66.93"
+        android:strokeColor="#FFA7F3D0"
         android:strokeLineCap="round"
-        android:strokeWidth="3.2" />
+        android:strokeWidth="4.8" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M30.25,34.07 A31,31 0 0,0 30.25,73.93"
+        android:strokeColor="#FF5EEAD4"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.4" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M77.75,34.07 A31,31 0 0,1 77.75,73.93"
+        android:strokeColor="#FF5EEAD4"
+        android:strokeLineCap="round"
+        android:strokeWidth="4.4" />
 
-    <!-- Microphone capsule (crisp white) -->
+    <!-- Minimalist geometric mic optically centered at (54, 54) -->
     <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M54,32 C58.4,32 62,35.6 62,40 L62,53 C62,57.4 58.4,61 54,61 C49.6,61 46,57.4 46,53 L46,40 C46,35.6 49.6,32 54,32 Z" />
+        android:fillColor="#FFF4FBF9"
+        android:pathData="M54,36 C57.87,36 61,39.13 61,43 L61,54 C61,57.87 57.87,61 54,61 C50.13,61 47,57.87 47,54 L47,43 C47,39.13 50.13,36 54,36 Z" />
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M40.5,55.5 A13.5,13.5 0 0,0 67.5,55.5"
+        android:strokeColor="#FFF4FBF9"
+        android:strokeLineCap="round"
+        android:strokeWidth="5" />
 
-    <!-- Microphone cradle & stand (crisp white) -->
+    <!-- Clean negative-space hush cut -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M40,52 A14,14 0 0,0 68,52"
-        android:strokeColor="#FFFFFFFF"
+        android:pathData="M40.5,68.5 L67.5,41.5"
+        android:strokeColor="#FF1A2628"
         android:strokeLineCap="round"
-        android:strokeWidth="3.8" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M54,66 L54,75 M46,75 L62,75"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeWidth="3.8" />
-
-    <!-- Subtle mute/hush slash with background halo -->
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M37,70 L71,36"
-        android:strokeColor="#FF3D197A"
-        android:strokeLineCap="round"
-        android:strokeWidth="7.5" />
-    <path
-        android:fillColor="#00000000"
-        android:pathData="M37,70 L71,36"
-        android:strokeColor="#FFFFFFFF"
-        android:strokeLineCap="round"
-        android:strokeWidth="3.8" />
+        android:strokeWidth="6.4" />
 </vector>

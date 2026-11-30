@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Balance
 import androidx.compose.material.icons.rounded.ColorLens
 import androidx.compose.material.icons.rounded.Construction
@@ -47,6 +48,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.podiumpodcasts.podium.BuildConfig
 import app.podiumpodcasts.podium.GITHUB_LINK
 import app.podiumpodcasts.podium.KOFI_LINK
 import app.podiumpodcasts.podium.R
@@ -74,6 +76,7 @@ import kotlinx.coroutines.launch
 fun SettingsRoute(
     onLicenses: () -> Unit,
     onPane: (key: SettingsPaneKey) -> Unit,
+    onReplayOobe: () -> Unit = {},
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
@@ -140,8 +143,11 @@ fun SettingsRoute(
                         app.hushcast.automute.engine.HushCastPrefs.isWorkerActive(context)
                     }
                     val modelsReady = remember { app.hushcast.automute.engine.ModelManager(context).areAllModelsReady() }
+                    // Same wording as the HushCast page's status: name the worker that's in use.
                     val whereLabel = when {
-                        workerConfigured -> "Cloud / desktop"
+                        workerConfigured && app.hushcast.automute.engine.HushCastPrefs.getWorkerMode(context) ==
+                            app.hushcast.automute.engine.WorkerMode.HUSHCAST_CLOUD -> "HushCast Cloud"
+                        workerConfigured -> "BYO Desktop / Modal"
                         modelsReady -> "This phone"
                         else -> null
                     }
@@ -170,6 +176,21 @@ fun SettingsRoute(
                         onClick = {
                             onPane(SettingsHushCastKey())
                         }
+                    )
+                }
+                row { pos ->
+                    SettingsListItem(
+                        icon = {
+                            Icon(
+                                Icons.Rounded.AutoAwesome,
+                                contentDescription = ""
+                            )
+                        },
+                        label = stringResource(R.string.settings_setup_wizard),
+                        description = stringResource(R.string.settings_setup_wizard_description),
+                        index = pos.index,
+                        count = pos.count,
+                        onClick = onReplayOobe
                     )
                 }
             }
@@ -358,22 +379,24 @@ fun SettingsRoute(
                         }
                     )
                 }
-                row { pos ->
-                    SettingsListItem(
-                        icon = {
-                            Icon(
-                                Icons.Rounded.VolunteerActivism,
-                                contentDescription = ""
-                            )
-                        },
-                        label = "Support HushCast on Ko-fi",
-                        description = "Help keep HushCast free and open source — buy me a coffee :)",
-                        index = pos.index,
-                        count = pos.count,
-                        onClick = {
-                            uriHandler.openUri(KOFI_LINK)
-                        }
-                    )
+                if (BuildConfig.ALLOW_DONATIONS) {
+                    row { pos ->
+                        SettingsListItem(
+                            icon = {
+                                Icon(
+                                    Icons.Rounded.VolunteerActivism,
+                                    contentDescription = ""
+                                )
+                            },
+                            label = "Support HushCast on Ko-fi",
+                            description = "Help keep HushCast free and open source — buy me a coffee :)",
+                            index = pos.index,
+                            count = pos.count,
+                            onClick = {
+                                uriHandler.openUri(KOFI_LINK)
+                            }
+                        )
+                    }
                 }
             }
 

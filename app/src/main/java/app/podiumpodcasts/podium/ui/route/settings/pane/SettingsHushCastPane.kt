@@ -110,6 +110,7 @@ import app.hushcast.automute.engine.HushCastPrefs
 import app.hushcast.automute.engine.ModelDownloadProgress
 import app.hushcast.automute.engine.ModelManager
 import app.hushcast.automute.engine.MuteTimingPrecision
+import app.hushcast.automute.engine.WorkerMode
 import app.hushcast.automute.storage.AutoMuteDatabase
 import app.hushcast.automute.storage.MuteRuleEntity
 import app.hushcast.automute.worker.EpisodeAnalysisWorker
@@ -167,12 +168,29 @@ fun SettingsHushCastPane(
     val settingsRepository = LocalSettingsRepository.current
     val autoMuteDb = remember(context) { AutoMuteDatabase.getInstance(context) }
     val modelManager = remember(context) { ModelManager(context) }
+    val entitlementRepo = remember(context) { app.podiumpodcasts.podium.billing.HushCastBillingGraph.entitlementRepository(context) }
+    val billingProvider = remember(context) { app.podiumpodcasts.podium.billing.HushCastBillingGraph.billingProvider(context) }
+    val cloudEntitlement by entitlementRepo.entitlementState.collectAsStateWithLifecycle()
+    var showPaywallSheet by remember { mutableStateOf(false) }
 
     val rules by autoMuteDb.dao().observeRules().collectAsStateWithLifecycle(initialValue = emptyList())
     val reclaimedByCategory by autoMuteDb.dao().observeReclaimedTimeByCategory().collectAsStateWithLifecycle(initialValue = emptyList())
     val topPodcastsReclaimed by autoMuteDb.dao().observeTopPodcastsReclaimed(8).collectAsStateWithLifecycle(initialValue = emptyList())
     var modelsReady by remember { mutableStateOf(modelManager.areAllModelsReady()) }
     var downloadedMb by remember { mutableStateOf((modelManager.totalDownloadedBytes() / (1024L * 1024L)).toInt()) }
+    // A model download started elsewhere (the setup wizard runs ModelDownloadWorker in the
+    // background) refreshes this page when it finishes.  Without this the page kept showing
+    // "Not downloaded" until the app was restarted.
+    val backgroundModelWork by remember(context) {
+        androidx.work.WorkManager.getInstance(context.applicationContext)
+            .getWorkInfosForUniqueWorkFlow(app.hushcast.automute.worker.ModelDownloadWorker.UNIQUE_NAME)
+    }.collectAsStateWithLifecycle(initialValue = emptyList())
+    LaunchedEffect(backgroundModelWork.map { it.state }) {
+        if (backgroundModelWork.any { it.state == androidx.work.WorkInfo.State.SUCCEEDED }) {
+            modelsReady = modelManager.areAllModelsReady()
+            downloadedMb = (modelManager.totalDownloadedBytes() / (1024L * 1024L)).toInt()
+        }
+    }
     var downloadProgress by remember { mutableStateOf<ModelDownloadProgress?>(null) }
     var downloadError by remember { mutableStateOf<String?>(null) }
 
@@ -412,6 +430,12 @@ fun SettingsHushCastPane(
     LaunchedEffect(section) {
         focusManager.clearFocus(force = true)
         keyboardController?.hide()
+        // Only when HushCast Cloud is offered: otherwise opening Settings never contacts it.
+        if (app.podiumpodcasts.podium.billing.HushCastCloudFeature.enabled &&
+            (section == HushCastSettingsSection.HUB || section == HushCastSettingsSection.PROCESSING)
+        ) {
+            entitlementRepo.refreshEntitlement()
+        }
     }
 
     val snackbarHostState = remember { SnackbarHostState() }
@@ -427,9 +451,12 @@ fun SettingsHushCastPane(
     ) { padding ->
         when (section) {
             HushCastSettingsSection.HUB -> {
+                val workerMode by remember(context) { HushCastPrefs.workerModeFlow(context) }
+                    .collectAsStateWithLifecycle(initialValue = HushCastPrefs.getWorkerMode(context))
                 val workerConfigured = HushCastPrefs.isWorkerActive(context)
                 val whereLabel = when {
-                    workerConfigured -> "Cloud / desktop"
+                    workerMode == WorkerMode.HUSHCAST_CLOUD -> "HushCast Cloud"
+                    workerConfigured -> "BYO Desktop / Modal"
                     modelsReady -> "This phone"
                     else -> null
                 }
@@ -466,6 +493,20 @@ fun SettingsHushCastPane(
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
                                 }
+                            }
+                        }
+                    }
+
+                    if (app.podiumpodcasts.podium.billing.HushCastCloudFeature.enabled &&
+                        (workerMode == WorkerMode.HUSHCAST_CLOUD || cloudEntitlement.hasActiveCloudAccess || cloudEntitlement.totalAvailableSeconds > 0)
+                    ) {
+                        settingsGroup(key = "cloud_usage") {
+                            row { _ ->
+                                app.podiumpodcasts.podium.billing.CloudUsageMeterCard(
+                                    entitlement = cloudEntitlement,
+                                    actionLabel = if (cloudEntitlement.hasActiveCloudAccess) "Manage" else "Upgrade",
+                                    onActionClick = { showPaywallSheet = true }
+                                )
                             }
                         }
                     }
@@ -1178,32 +1219,130 @@ fun SettingsHushCastPane(
             }
 
             HushCastSettingsSection.PROCESSING -> {
-                var desktopEnabled by remember { mutableStateOf(HushCastPrefs.isDesktopWorkerEnabled(context)) }
-                var desktopUrl by remember { mutableStateOf(HushCastPrefs.getDesktopWorkerUrl(context)) }
-                var desktopToken by remember { mutableStateOf(HushCastPrefs.getDesktopWorkerToken(context)) }
+                val workerMode by remember(context) { HushCastPrefs.workerModeFlow(context) }
+                    .collectAsStateWithLifecycle(initialValue = HushCastPrefs.getWorkerMode(context))
+                var desktopUrl by remember { mutableStateOf(HushCastPrefs.getSelfHostedWorkerUrl(context)) }
+                var desktopToken by remember { mutableStateOf(HushCastPrefs.getSelfHostedWorkerToken(context)) }
                 var desktopStatus by remember { mutableStateOf<String?>(null) }
                 var desktopBusy by remember { mutableStateOf(false) }
+                var cloudStatus by remember { mutableStateOf<String?>(null) }
+                var cloudBusy by remember { mutableStateOf(false) }
                 var autoDownloadMethod by remember { mutableStateOf(HushCastPrefs.getAutoDownloadMethod(context)) }
-                val desktopActive = desktopEnabled && desktopUrl.isNotBlank()
+                val desktopActive = workerMode == WorkerMode.HUSHCAST_CLOUD ||
+                    (workerMode == WorkerMode.SELF_HOSTED && desktopUrl.isNotBlank())
                 var showLocalModels by remember { mutableStateOf(!desktopActive) }
 
                 SettingsLazyColumn(padding, Modifier.focusTarget()) {
-                    settingsGroup(header = "Desktop / cloud worker", key = "worker", spaceAbove = 0.dp) {
+                    settingsGroup(
+                        header = "Processing mode",
+                        description = "Choose where episodes are transcribed and analyzed",
+                        key = "worker",
+                        spaceAbove = 0.dp
+                    ) {
                         row { pos ->
-                            SettingsSwitchListItem(
-                                checked = desktopEnabled,
-                                onCheckedChange = { enabled ->
-                                    desktopEnabled = enabled
-                                    HushCastPrefs.setDesktopWorkerEnabled(context, enabled)
-                                },
-                                icon = { Icon(Icons.Rounded.Cloud, contentDescription = null) },
-                                label = "Use a desktop or cloud worker",
-                                description = "Have your Mac or GPU worker download & analyze episodes, then push exact audio + index over Wi-Fi.",
-                                index = pos.index,
-                                count = pos.count
-                            )
+                            SettingsGroupSurface(position = pos) {
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    val modes = listOfNotNull(
+                                        WorkerMode.OFF to "On-device",
+                                        (WorkerMode.HUSHCAST_CLOUD to "HushCast Cloud").takeIf {
+                                            app.podiumpodcasts.podium.billing.HushCastCloudFeature.enabled ||
+                                                workerMode == WorkerMode.HUSHCAST_CLOUD
+                                        },
+                                        WorkerMode.SELF_HOSTED to "BYO Desktop"
+                                    )
+                                    app.podiumpodcasts.podium.ui.component.common.ConnectedSingleChoiceGroup(
+                                        options = modes,
+                                        selected = modes.firstOrNull { it.first == workerMode } ?: modes.first(),
+                                        onSelect = { (mode, _) ->
+                                            HushCastPrefs.setWorkerMode(context, mode)
+                                            if (mode == WorkerMode.HUSHCAST_CLOUD) {
+                                                scope.launch { entitlementRepo.refreshEntitlement() }
+                                            }
+                                        }
+                                    ) { (_, label) ->
+                                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Text(
+                                        text = when (workerMode) {
+                                            WorkerMode.OFF -> "Runs privately on your phone using local AI models (~455 MB)."
+                                            WorkerMode.HUSHCAST_CLOUD -> "One-tap cloud GPU processing with zero setup or local model downloads."
+                                            WorkerMode.SELF_HOSTED -> "Connect your own desktop or Modal worker over Wi-Fi or HTTPS."
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
                         }
-                        if (desktopEnabled) {
+
+                        if (workerMode == WorkerMode.HUSHCAST_CLOUD) {
+                            row { pos ->
+                                SettingsGroupSurface(position = pos) {
+                                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                        app.podiumpodcasts.podium.billing.CloudUsageMeterCard(
+                                            entitlement = cloudEntitlement
+                                        )
+                                        cloudStatus?.let { msg ->
+                                            Text(
+                                                text = msg,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                        ) {
+                                            Button(
+                                                enabled = !cloudBusy,
+                                                onClick = { showPaywallSheet = true },
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                Text(
+                                                    if (cloudEntitlement.hasActiveCloudAccess) "Upgrade / Top up"
+                                                    else "Start free trial / Subscribe"
+                                                )
+                                            }
+                                            OutlinedButton(
+                                                enabled = !cloudBusy,
+                                                onClick = {
+                                                    cloudBusy = true
+                                                    cloudStatus = "Restoring purchases…"
+                                                    scope.launch {
+                                                        billingProvider.restorePurchases().fold(
+                                                            onSuccess = { restored ->
+                                                                cloudStatus = if (restored.hasActiveCloudAccess) {
+                                                                    "Restored ${restored.planId} (${app.podiumpodcasts.podium.billing.formatCloudDuration(restored.remainingSeconds)} left)."
+                                                                } else {
+                                                                    "No active subscription found."
+                                                                }
+                                                            },
+                                                            onFailure = {
+                                                                cloudStatus = it.message ?: "Restore failed"
+                                                            }
+                                                        )
+                                                        cloudBusy = false
+                                                    }
+                                                }
+                                            ) {
+                                                Text("Restore")
+                                            }
+                                        }
+                                        if (app.podiumpodcasts.podium.billing.HushCastBillingGraph.managesSubscriptionsInPlay &&
+                                            cloudEntitlement.provider == "PLAY"
+                                        ) {
+                                            TextButton(
+                                                onClick = { app.podiumpodcasts.podium.billing.openManageSubscription(context) }
+                                            ) {
+                                                Text("Manage subscription")
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        if (workerMode == WorkerMode.SELF_HOSTED) {
                             row { pos ->
                                 SettingsGroupSurface(position = pos) {
                                     Column {
@@ -1215,7 +1354,7 @@ fun SettingsHushCastPane(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .onFocusChanged { state ->
-                                                    if (!state.isFocused) HushCastPrefs.setDesktopWorkerUrl(context, desktopUrl)
+                                                    if (!state.isFocused) HushCastPrefs.setSelfHostedWorkerUrl(context, desktopUrl)
                                                 }
                                         )
                                         Spacer(Modifier.height(8.dp))
@@ -1228,7 +1367,7 @@ fun SettingsHushCastPane(
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .onFocusChanged { state ->
-                                                    if (!state.isFocused) HushCastPrefs.setDesktopWorkerToken(context, desktopToken)
+                                                    if (!state.isFocused) HushCastPrefs.setSelfHostedWorkerToken(context, desktopToken)
                                                 }
                                         )
                                         Spacer(Modifier.height(10.dp))
@@ -1792,6 +1931,14 @@ fun SettingsHushCastPane(
             }
         }
     }
+
+    app.podiumpodcasts.podium.billing.PaywallSheet(
+        visible = showPaywallSheet,
+        onDismiss = { showPaywallSheet = false },
+        onPlanActivated = {
+            scope.launch { entitlementRepo.refreshEntitlement() }
+        }
+    )
 }
 
 /** The list every HushCast section uses: grouped rows with M3E's small gap between them. */

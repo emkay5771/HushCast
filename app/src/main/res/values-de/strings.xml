@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <resources>
-    <string name="app_name">podium</string>
     <string name="app_name_alternative">Podcasts</string>
 
     <string name="badge_powered_by_apple_podcasts">Bereitgestellt von Apple Podcasts</string>
@@ -184,7 +183,7 @@
     <string name="route_settings_appearance_enable_artwork_colors">Artwork-Farben aktivieren</string>
     <string name="route_settings_appearance_enable_artwork_colors_description">Dynamisches Theme nach Podcast-Cover in Player und Podcast-Details.</string>
     <string name="route_settings_appearance_use_alternative_branding">Das » Podcasts «-Branding benutzen</string>
-    <string name="route_settings_appearance_use_alternative_branding_description">podium wird dann als » Podcasts « angezeigt</string>
+    <string name="route_settings_appearance_use_alternative_branding_description">HushPod wird dann als » Podcasts « angezeigt</string>
     <string name="route_settings_background_activity">Hintergrundaktivität</string>
     <string name="route_settings_background_activity_allow_update_while_roaming">Aktualisierungen im Roaming erlauben</string>
     <string name="route_settings_background_activity_allow_update_while_roaming_description">Das Verbrauchen von Datenvolumen in fremden Netzen kann mit hohen Kosten verbunden sein</string>
@@ -228,7 +227,7 @@
     <string name="route_settings_player_seek_forward_increment">Vorspul-Schrittweite</string>
     <string name="route_settings_privacy">Datenschutz</string>
     <string name="route_settings_privacy_disable_apple_podcasts_api">Nutzung der Apple-Podcasts-API deaktivieren</string>
-    <string name="route_settings_privacy_disable_apple_podcasts_api_description">podium wird die Apple-Podcasts-API nicht mehr nutzen</string>
+    <string name="route_settings_privacy_disable_apple_podcasts_api_description">HushPod wird die Apple-Podcasts-API nicht mehr nutzen</string>
     <string name="route_settings_roaming_warning_description">Das Verbrauchen von Datenvolumen in fremden Netzen kann mit hohen Kosten verbunden sein. Möchtest du trotzdem fortfahren?</string>
     <string name="route_settings_roaming_warning_title">Achtung</string>
     <string name="route_settings_synchronization_synchronize_now">Jetzt synchronisieren</string>
@@ -334,8 +333,8 @@
     <string name="car_result_added_up_next">Zu „Nächste Titel“ hinzugefügt</string>
     <string name="car_result_downloading">Wird heruntergeladen</string>
     <string name="car_result_marked_played">Als gehört markiert</string>
-    <string name="car_error_not_found">„%1$s“ wurde in deinen HushCast-Podcasts nicht gefunden</string>
+    <string name="car_error_not_found">„%1$s“ wurde in deinen HushPod-Podcasts nicht gefunden</string>
     <string name="car_error_offline">Streamen ist gerade nicht möglich. Lade Episoden auf dein Handy herunter, um offline zu hören.</string>
     <string name="car_error_file_missing">Der Download dieser Episode fehlt. Lade sie erneut auf dein Handy herunter, wenn es sicher ist.</string>
-    <string name="car_error_generic">Diese Episode kann gerade nicht abgespielt werden. Sieh in HushCast auf deinem Handy nach, wenn es sicher ist.</string>
+    <string name="car_error_generic">Diese Episode kann gerade nicht abgespielt werden. Sieh in HushPod auf deinem Handy nach, wenn es sicher ist.</string>
 </resources>

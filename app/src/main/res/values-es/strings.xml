@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <resources>
-    <string name="app_name">podium</string>
     <string name="app_name_alternative">Podcasts</string>
 
     <string name="badge_powered_by_apple_podcasts">Con tecnología de Apple Podcasts</string>
@@ -151,7 +150,7 @@
     <string name="route_settings_appearance_enable_artwork_colors">Habilitar colores de portada</string>
     <string name="route_settings_appearance_enable_artwork_colors_description">Utilizar un tema dinámico en base a los colores de la portada en el reproductor multimedia y en las páginas de detalles del podcast</string>
     <string name="route_settings_appearance_use_alternative_branding">Usar » Podcasts « como identidad</string>
-    <string name="route_settings_appearance_use_alternative_branding_description">podium será llamado » Podcasts « en su lugar</string>
+    <string name="route_settings_appearance_use_alternative_branding_description">HushPod será llamado » Podcasts « en su lugar</string>
     <string name="route_settings_background_activity">Actividad en segundo plano</string>
     <string name="route_settings_background_activity_allow_update_while_roaming">Permitir actualizar podcasts mientras utilizas roaming</string>
     <string name="route_settings_background_activity_allow_update_while_roaming_description">Utilizar datos en redes foraneas puede resultar en cargos significativos por roaming por parte de tu operador</string>
@@ -193,7 +192,7 @@
     <string name="route_settings_player_seek_forward_increment">Incremento del avance rápido</string>
     <string name="route_settings_privacy">Privacidad</string>
     <string name="route_settings_privacy_disable_apple_podcasts_api">Deshabilitar el uso de la API de Apple Podcasts</string>
-    <string name="route_settings_privacy_disable_apple_podcasts_api_description">podium no volverá a utilizar la API de Apple Podcasts si esta opción se habilita</string>
+    <string name="route_settings_privacy_disable_apple_podcasts_api_description">HushPod no volverá a utilizar la API de Apple Podcasts si esta opción se habilita</string>
     <string name="route_settings_roaming_warning_description">Utilizar datos en redes foráneas puede resultar en cargos significativos por roaming por parte de tu operador. ¿Quieres continuar?</string>
     <string name="route_settings_roaming_warning_title">Atención</string>
     <string name="route_subscriptions">Suscripciones</string>
@@ -331,8 +330,8 @@
     <string name="car_result_added_up_next">Añadido a A continuación</string>
     <string name="car_result_downloading">Descargando</string>
     <string name="car_result_marked_played">Marcado como escuchado</string>
-    <string name="car_error_not_found">No se encontró «%1$s» en tus podcasts de HushCast</string>
+    <string name="car_error_not_found">No se encontró «%1$s» en tus podcasts de HushPod</string>
     <string name="car_error_offline">No se puede reproducir en streaming ahora. Descarga episodios en tu teléfono para escuchar sin conexión.</string>
     <string name="car_error_file_missing">Falta la descarga de este episodio. Descárgalo de nuevo en tu teléfono cuando sea seguro.</string>
-    <string name="car_error_generic">No se puede reproducir este episodio ahora. Revisa HushCast en tu teléfono cuando sea seguro.</string>
+    <string name="car_error_generic">No se puede reproducir este episodio ahora. Revisa HushPod en tu teléfono cuando sea seguro.</string>
 </resources>

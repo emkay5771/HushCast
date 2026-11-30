@@ -928,3 +928,123 @@ def test_image_pins_match_uv_lock() -> None:
     assert images["gpu"]["llama-cpp-python"] == locked["llama-cpp-python"]
     assert checked >= 18
     assert f'llama_cpp.__version__ == "{modal_app.LLAMA_CPP_PYTHON_VERSION}"' in modal_app._GPU_IMPORT_CHECK
+
+
+# ---- M1: Multi-tenant gateway auth, maxDurationSec guard, POST /v1/search ---------------------
+
+
+def test_modal_gateway_secret_and_token_auth(tmp_path: Path, monkeypatch) -> None:
+    modal_app = _import_modal_app_with_stub()
+    monkeypatch.setattr(modal_app, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(modal_app, "job_dict", {})
+    monkeypatch.setenv("HUSHCAST_WORKER_TOKEN", "byo-token-123")
+    monkeypatch.setenv("HUSHCAST_GATEWAY_SECRET", "gw-secret-456")
+
+    app = modal_app.fastapi_app()
+    with TestClient(app) as client:
+        # Unauthenticated
+        assert client.get("/v1/episodes").status_code == 401
+        # Wrong credentials
+        assert client.get("/v1/episodes", headers={"Authorization": "Bearer wrong"}).status_code == 401
+        assert client.get("/v1/episodes", headers={"X-HushCast-Gateway-Secret": "wrong"}).status_code == 401
+        # Valid BYO Bearer token
+        assert client.get("/v1/episodes", headers={"Authorization": "Bearer byo-token-123"}).status_code == 200
+        # Valid X-HushCast-Token
+        assert client.get("/v1/episodes", headers={"X-HushCast-Token": "byo-token-123"}).status_code == 200
+        # Valid X-HushCast-Gateway-Secret
+        assert client.get("/v1/episodes", headers={"X-HushCast-Gateway-Secret": "gw-secret-456"}).status_code == 200
+        # Valid Gateway Secret as Bearer
+        assert client.get("/v1/episodes", headers={"Authorization": "Bearer gw-secret-456"}).status_code == 200
+
+
+def test_modal_auth_non_ascii_headers_return_401(tmp_path: Path, monkeypatch) -> None:
+    modal_app = _import_modal_app_with_stub()
+    monkeypatch.setattr(modal_app, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(modal_app, "job_dict", {})
+    monkeypatch.setenv("HUSHCAST_WORKER_TOKEN", "byo-token-123")
+    monkeypatch.setenv("HUSHCAST_GATEWAY_SECRET", "gw-secret-456")
+
+    app = modal_app.fastapi_app()
+    with TestClient(app) as client:
+        assert client.get("/v1/episodes", headers={"X-HushCast-Gateway-Secret": b"t\xebst"}).status_code == 401
+        assert client.get("/v1/episodes", headers={"X-HushCast-Token": b"t\xebst"}).status_code == 401
+        assert client.get("/v1/episodes", headers={"Authorization": b"Bearer t\xebst"}).status_code == 401
+
+
+def test_modal_post_search_unified(tmp_path: Path, monkeypatch) -> None:
+    modal_app = _import_modal_app_with_stub()
+    monkeypatch.setattr(modal_app, "CACHE_DIR", tmp_path / "cache")
+    monkeypatch.setattr(modal_app, "job_dict", {})
+    monkeypatch.setenv("HUSHCAST_GATEWAY_SECRET", "gw-secret")
+
+    embed_calls: list[str] = []
+
+    class _FakeGpuWorker:
+        class _EmbedQuery:
+            def remote(self, q: str) -> list[float]:
+                embed_calls.append(q)
+                return [1.0, 0.0, 0.0]
+
+        embed_query = _EmbedQuery()
+
+    monkeypatch.setattr(modal_app, "GpuWorker", _FakeGpuWorker)
+    app = modal_app.fastapi_app()
+    headers = {"X-HushCast-Gateway-Secret": "gw-secret"}
+    with TestClient(app) as client:
+        # Blank query returns empty hits without invoking GPU embed_query
+        blank = client.post("/v1/search", headers=headers, json={"query": "   ", "topK": 10})
+        assert blank.status_code == 200
+        assert blank.json() == {"query": "   ", "hits": []}
+        assert embed_calls == []
+
+        # Non-blank query invokes embed_query and returns DesktopSearchResponse
+        resp = client.post("/v1/search", headers=headers, json={"query": "sponsor read", "topK": 5})
+        assert resp.status_code == 200
+        assert resp.json()["query"] == "sponsor read"
+        assert resp.json()["hits"] == []
+        assert embed_calls == ["sponsor read"]
+
+
+def test_run_job_enforces_max_duration_sec(tmp_path: Path, monkeypatch) -> None:
+    modal_app = _import_modal_app_with_stub()
+    cache = WorkerCache(tmp_path / "cache")
+    fake_dict: dict = {}
+    monkeypatch.setattr(modal_app, "job_dict", fake_dict)
+    monkeypatch.setattr(modal_app, "_probe_audio_duration_sec", lambda _path: 7200.0)
+
+    analyze_called = False
+
+    class _FakeBackend:
+        def analyze_with_embeddings(self, **kwargs):
+            nonlocal analyze_called
+            analyze_called = True
+            raise AssertionError("analyze_with_embeddings must not run when duration exceeds maxDurationSec")
+
+    async def _fake_download(url: str, dest: Path, on_bytes=None, allow_lan_feeds: bool = False):
+        payload = b"fake-mp3-data"
+        dest.write_bytes(payload)
+        return hashlib.sha256(payload).hexdigest(), "audio/mpeg"
+
+    import hushcast_worker.audio as audio_mod
+
+    monkeypatch.setattr(audio_mod, "download_audio_streaming_sha256", _fake_download)
+
+    worker = modal_app.GpuWorker()
+    worker.cache = cache
+    worker.backend = _FakeBackend()
+    worker._gpu_health_base = {"modelsReady": True, "modelsLoaded": True, "whisperModel": "test", "chatModelReady": True}
+
+    worker.run_job(
+        "job-dur-1",
+        {
+            "episodeId": "ep-long",
+            "audioUrl": "https://example.com/long.mp3",
+            "maxDurationSec": 3600,
+        },
+    )
+    assert not analyze_called
+    state = fake_dict["job-dur-1"]
+    assert state["state"] == "FAILED"
+    assert state["errorCode"] == "DURATION_LIMIT_EXCEEDED"
+    assert state["retryable"] is False
+

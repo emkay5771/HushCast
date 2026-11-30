@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">podium</string>
     <string name="app_name_alternative">Podcasts</string>
     <string name="badge_powered_by_apple_podcasts">Via Apple Podcasts</string>
     <string name="badge_powered_by_apple_podcasts_text">%1$s utilise plusieurs APIs d\'Apple fournissant les fonctionnalités \"Recherche\" et \"Découvrir\". Vous pouvez désactiver l\'utilisation des APIs Apple dans les paramètres.</string>
@@ -229,7 +228,7 @@
     <string name="route_settings_appearance_enable_artwork_colors">Activer les couleurs des illustrations</string>
     <string name="route_settings_appearance_enable_artwork_colors_description">Utiliser un thème dynamique basé sur l\'illustration dans le lecteur et sur la page de détails du podcast</string>
     <string name="route_settings_appearance_use_alternative_branding">Utiliser le branding » Podcasts «</string>
-    <string name="route_settings_appearance_use_alternative_branding_description">podium sera nommé » Podcasts « à la place</string>
+    <string name="route_settings_appearance_use_alternative_branding_description">HushPod sera nommé » Podcasts « à la place</string>
     <string name="route_settings_background_activity">Activité en arrière-plan</string>
     <string name="route_settings_background_activity_allow_update_while_roaming">Autoriser la mise-à-jour des podcasts en itinérance</string>
     <string name="route_settings_background_activity_allow_update_while_roaming_description">Utiliser les données mobiles sur un réseau étranger peut entraîner des frais importants de la part de votre fournisseur.</string>
@@ -273,7 +272,7 @@
     <string name="route_settings_player_seek_forward_increment">Avancer de…</string>
     <string name="route_settings_privacy">Confidentialité</string>
     <string name="route_settings_privacy_disable_apple_podcasts_api">Désactiver l\'utilisation de l\'API d\'Apple Podcasts</string>
-    <string name="route_settings_privacy_disable_apple_podcasts_api_description">Si cette option est activée, podium n\'utilisera plus l\'API d\'Apple Podcasts</string>
+    <string name="route_settings_privacy_disable_apple_podcasts_api_description">Si cette option est activée, HushPod n\'utilisera plus l\'API d\'Apple Podcasts</string>
     <string name="common_action_retry">Réessayer</string>
     <string name="route_continue_playing_empty_title">Tout est à jour</string>
     <string name="route_up_next">À suivre</string>
@@ -319,8 +318,8 @@
     <string name="car_result_added_up_next">Ajouté à À suivre</string>
     <string name="car_result_downloading">Téléchargement…</string>
     <string name="car_result_marked_played">Marqué comme écouté</string>
-    <string name="car_error_not_found">« %1$s » introuvable dans vos podcasts HushCast</string>
+    <string name="car_error_not_found">« %1$s » introuvable dans vos podcasts HushPod</string>
     <string name="car_error_offline">Lecture en streaming impossible pour le moment. Téléchargez des épisodes sur votre téléphone pour les écouter hors connexion.</string>
     <string name="car_error_file_missing">Le téléchargement de cet épisode est introuvable. Téléchargez-le à nouveau sur votre téléphone quand c\'est sans danger.</string>
-    <string name="car_error_generic">Impossible de lire cet épisode pour le moment. Consultez HushCast sur votre téléphone quand c\'est sans danger.</string>
+    <string name="car_error_generic">Impossible de lire cet épisode pour le moment. Consultez HushPod sur votre téléphone quand c\'est sans danger.</string>
 </resources>

@@ -63,6 +63,7 @@ import app.podiumpodcasts.podium.ui.helper.LocalSettingsRepository
 import app.podiumpodcasts.podium.ui.navigation.Home
 import app.podiumpodcasts.podium.ui.navigation.NavBarScaffold
 import app.podiumpodcasts.podium.ui.navigation.Navigation
+import app.podiumpodcasts.podium.ui.navigation.Oobe
 import app.podiumpodcasts.podium.ui.navigation.PodiumNavKey
 import app.podiumpodcasts.podium.ui.route.settings.SettingsPane
 import app.podiumpodcasts.podium.ui.route.settings.SettingsPaneKey
@@ -81,6 +82,7 @@ import kotlinx.serialization.Serializable
  * frame (while the splash screen is up).  Null when nobody provided it; [Main] then uses Home.
  */
 val LocalStartupDestination = androidx.compose.runtime.staticCompositionLocalOf<NavKey?> { null }
+val LocalOobeCompleted = androidx.compose.runtime.staticCompositionLocalOf<Boolean?> { null }
 
 @Serializable
 sealed class DetailPaneKey : Parcelable {
@@ -182,8 +184,9 @@ fun Main(
     // S3: the startup destination is read before the first frame (AppActivity holds the splash
     // screen until it's known) and handed down here, so composition never blocks on DataStore.
     val preloadedStartKey = LocalStartupDestination.current ?: Home
-    val initialRoute = remember(deepLink) {
-        deepLink?.route ?: preloadedStartKey
+    val oobeCompleted = LocalOobeCompleted.current ?: true
+    val initialRoute = remember(deepLink, oobeCompleted) {
+        if (!oobeCompleted) Oobe else (deepLink?.route ?: preloadedStartKey)
     }
     // B6: where Back from another root goes.  Follows the setting if it changes while running.
     val startKey by remember(settingsRepository) {
@@ -218,9 +221,22 @@ fun Main(
     }
 
     LaunchedEffect(backStack.last(), enabledBottomBarNavKeys, listDetailNavigator.scaffoldValue.primary) {
-        if (!navigationScaffoldLayoutType.isBottomBar()) return@LaunchedEffect
-
         val entry = backStack.last()
+        if (entry is Oobe) {
+            vm.hideFloatingMediaPlayer.value = true
+            if (navigationScaffoldState.currentValue != NavigationSuiteScaffoldValue.Hidden) {
+                navigationScaffoldState.hide()
+            }
+            return@LaunchedEffect
+        }
+        if (!navigationScaffoldLayoutType.isBottomBar()) {
+            vm.hideFloatingMediaPlayer.value = (entry as? PodiumNavKey)?.showMediaPlayer == false
+            if (navigationScaffoldState.currentValue != NavigationSuiteScaffoldValue.Visible) {
+                navigationScaffoldState.show()
+            }
+            return@LaunchedEffect
+        }
+
         if(entry is PodiumNavKey) {
             vm.hideFloatingMediaPlayer.value = !entry.showMediaPlayer
 
@@ -274,6 +290,7 @@ fun Main(
                 androidx.activity.compose.BackHandler(
                     enabled = backStack.size == 1 &&
                         backStack.lastOrNull() != startKey &&
+                        backStack.lastOrNull() !is Oobe &&
                         !listDetailNavigator.canNavigateBack(BackNavigationBehavior.PopUntilScaffoldValueChange)
                 ) {
                     val action = app.podiumpodcasts.podium.ui.navigation.resolveSystemBack(backStack.toList(), startKey)

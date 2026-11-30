@@ -21,28 +21,57 @@ android {
     }
 
     defaultConfig {
-        applicationId = "app.podiumpodcasts.podium"
+        applicationId = "app.hushpod"
         minSdk = 34
         targetSdk = 36
         versionCode = 1000091
-        versionName = "1.0.57-hushcast"
+        versionName = "1.0.57-hushpod"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk {
             abiFilters += listOf("arm64-v8a")
+            debugSymbolLevel = "FULL"
         }
 
         val localProps = org.jetbrains.kotlin.konan.properties.Properties().apply {
             val f = rootProject.file("local.properties")
             if (f.exists()) f.inputStream().use { load(it) }
         }
-        val piKey = localProps.getProperty("PODCAST_INDEX_API_KEY", "")
-        val piSecret = localProps.getProperty("PODCAST_INDEX_API_SECRET", "")
+        val piKey = localProps.getProperty("PODCAST_INDEX_API_KEY", "").ifBlank {
+            System.getenv("PODCAST_INDEX_API_KEY") ?: ""
+        }
+        val piSecret = localProps.getProperty("PODCAST_INDEX_API_SECRET", "").ifBlank {
+            System.getenv("PODCAST_INDEX_API_SECRET") ?: ""
+        }
+        val hushcastCloudUrl = localProps.getProperty("HUSHCAST_CLOUD_URL", "").ifBlank {
+            System.getenv("HUSHCAST_CLOUD_URL") ?: "https://api.hushpod.app"
+        }
         buildConfigField("String", "PODCAST_INDEX_API_KEY", "\"$piKey\"")
         buildConfigField("String", "PODCAST_INDEX_API_SECRET", "\"$piSecret\"")
+        buildConfigField("String", "HUSHCAST_CLOUD_URL", "\"$hushcastCloudUrl\"")
+        // HushCast Cloud stays hidden until its server is fixed (see the release review).
+        // Build with -PhushcastCloudEnabled=true to test it.
+        val hushcastCloudEnabled = (project.findProperty("hushcastCloudEnabled") as String?)
+            ?.toBooleanStrictOrNull() ?: false
+        buildConfigField("boolean", "HUSHCAST_CLOUD_ENABLED", hushcastCloudEnabled.toString())
         androidResources {
             localeFilters += listOf("en", "de", "es", "fr", "it", "tr")
             noCompress += listOf("ttf")
+        }
+    }
+
+    flavorDimensions += "distribution"
+    productFlavors {
+        create("play") {
+            dimension = "distribution"
+            applicationId = "app.hushpod"
+            buildConfigField("boolean", "IS_PLAY_STORE", "true")
+            buildConfigField("boolean", "ALLOW_DONATIONS", "false")
+        }
+        create("foss") {
+            dimension = "distribution"
+            buildConfigField("boolean", "IS_PLAY_STORE", "false")
+            buildConfigField("boolean", "ALLOW_DONATIONS", "true")
         }
     }
 
@@ -211,8 +240,12 @@ dependencies {
     implementation("com.google.android.gms:play-services-code-scanner:16.1.0")
 
     implementation(libs.kotlinx.serialization.json)
+    // Google Play Billing ships only in the Play build; the GitHub APK uses web checkout and
+    // must work without Play services.
+    "playImplementation"(libs.billing.ktx)
 
     testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
     androidTestImplementation(libs.androidx.junit)
     androidTestImplementation(libs.androidx.espresso.core)
     androidTestImplementation(platform(libs.androidx.compose.bom))

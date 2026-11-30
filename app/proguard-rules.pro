@@ -17,3 +17,8 @@
 # Keep Room entities/DAOs
 -keep class * extends androidx.room.RoomDatabase
 -dontwarn androidx.room.paging.**
+
+# Keep Google Play Billing Library
+-keep class com.android.billingclient.** { *; }
+-dontwarn com.android.billingclient.**
+-keep class app.podiumpodcasts.podium.billing.** { *; }
