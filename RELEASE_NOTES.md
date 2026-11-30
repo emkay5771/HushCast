@@ -1,3 +1,14 @@
+# HushCast v1.0.57-hushcast
+
+## What's New
+- **On-device ad boundary & safety parity**: Ported the cloud worker's full ad post-processing suite to on-device Android — editorial-safe asymmetric word-gap boundary snapping (never clips editorial speech or overlaps adjacent ads), back-to-back sponsor ad bridging, and runaway auto-skip circuit breakers (overlap-union 28% total cap + duration-scaled single-ad cap).
+- **Local desktop worker parity**: `hushcast-worker setup` now automatically downloads and verifies `WeSpeaker ResNet34-LM` (~25 MB) for 10-speaker neural diarization out of the box on Mac/PC, and cloud workers now overlap 24 kHz decode + fbank extraction with per-job NeMo CUDA graph resets (`~77–96×` real-time on L4/A10G).
+
+## Fixes
+- **Download sheet timestamp & size**: Hides placeholder `0 B` size and `31 Dec, 1969` (epoch 0) timestamp while an episode is still downloading or processing.
+
+---
+
 # HushCast v1.0.56-hushcast
 
 ## What's New
