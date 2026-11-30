@@ -1,3 +1,15 @@
+# HushCast v1.0.58-hushcast
+
+## Fixes
+- **Large RSS feed OOM crash**: Streamed RSS feed responses to disk and parsed directly from an `InputStream` in `RssFeedParser` instead of materializing huge feeds as UTF-16 strings in memory.
+- **Nextcloud & gPodder subpath URLs**: Switched Ktor sync route builders from `path(...)` to `appendPathSegments(...)` so self-hosted Nextcloud/gPodder instances under a subpath (e.g., `/nextcloud`) are preserved instead of stripped.
+- **Custom sync server URL persistence**: Saved the custom gPodder/Nextcloud server URL on focus loss and before login so it is no longer ignored when users don't press keyboard Done.
+
+## Improvements
+- **Search clear button**: Added a trailing clear (`×`) button to the Discover search input field when a query is entered.
+
+---
+
 # HushCast v1.0.57-hushcast
 
 ## What's New

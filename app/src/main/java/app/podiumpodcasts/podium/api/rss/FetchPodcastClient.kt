@@ -6,9 +6,10 @@ import com.prof18.rssparser.model.RssItem
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
-import io.ktor.client.statement.bodyAsBytes
+import io.ktor.client.statement.bodyAsChannel
 import io.ktor.http.HttpHeaders
 import io.ktor.http.HttpStatusCode
+import io.ktor.utils.io.jvm.javaio.toInputStream
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.util.concurrent.CancellationException
@@ -124,18 +125,44 @@ class FetchPodcastClient(
             throw Exception("UNHANDLED STATUS CODE ${response.status}")
         }
 
-        val bytes = response.bodyAsBytes()
-        val string = bytes.decodeToString()
-        val (channel, extras) = parseFeed(string)
+        val tmpFile = withContext(Dispatchers.IO) {
+            java.io.File.createTempFile("rss_feed_", ".xml")
+        }
+        try {
+            val fileSize = withContext(Dispatchers.IO) {
+                val channel = response.bodyAsChannel()
+                tmpFile.outputStream().buffered().use { out ->
+                    channel.toInputStream().use { input ->
+                        input.copyTo(out)
+                    }
+                }
+                tmpFile.length()
+            }
 
-        return FetchPodcastClientResult.Success(
-            rssChannel = channel,
-            fileSize = bytes.size.toLong(),
-            eTag = response.headers[HttpHeaders.ETag] ?: "",
-            lastModified = response.headers[HttpHeaders.LastModified] ?: "",
-            contentLength = response.headers[HttpHeaders.ContentLength] ?: "",
-            extras = extras
-        )
+            val (channel, extras) = withContext(Dispatchers.Default) {
+                val parsed = tmpFile.inputStream().buffered().use { RssFeedParser.parse(it) }
+                if (parsed != null) {
+                    parsed.channel to parsed.extras
+                } else {
+                    if (fileSize > MAX_FALLBACK_FEED_BYTES) {
+                        throw Exception("Feed too large for non-RSS fallback parser ($fileSize bytes)")
+                    }
+                    val xml = withContext(Dispatchers.IO) { tmpFile.readText() }
+                    RssParser().parse(xml) to RssPodcastExtras()
+                }
+            }
+
+            return FetchPodcastClientResult.Success(
+                rssChannel = channel,
+                fileSize = fileSize,
+                eTag = response.headers[HttpHeaders.ETag] ?: "",
+                lastModified = response.headers[HttpHeaders.LastModified] ?: "",
+                contentLength = response.headers[HttpHeaders.ContentLength] ?: "",
+                extras = extras
+            )
+        } finally {
+            tmpFile.delete()
+        }
     }
 
     suspend fun fetchNoCache(
@@ -145,6 +172,8 @@ class FetchPodcastClient(
     }
 
     companion object {
+        private const val MAX_FALLBACK_FEED_BYTES = 16L * 1024L * 1024L
+
         val sharedClient: HttpClient by lazy { HttpClient { } }
 
         /**

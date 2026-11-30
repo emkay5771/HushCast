@@ -8,7 +8,7 @@ import app.podiumpodcasts.podium.api.sync.nextcloud_gpodder.model.StartLoginResu
 import io.ktor.client.call.body
 import io.ktor.client.request.parameter
 import io.ktor.client.request.post
-import io.ktor.http.path
+import io.ktor.http.appendPathSegments
 import io.ktor.http.takeFrom
 
 class Auth(
@@ -24,7 +24,7 @@ class Auth(
         val response = client.httpClient.post {
             url {
                 takeFrom(client.baseUrl)
-                path("index.php", "login", "v2")
+                appendPathSegments("index.php", "login", "v2")
             }
         }
 

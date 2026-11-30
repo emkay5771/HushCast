@@ -6,7 +6,7 @@ import io.ktor.client.request.post
 import io.ktor.client.request.setBody
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
-import io.ktor.http.path
+import io.ktor.http.appendPathSegments
 import io.ktor.http.takeFrom
 
 class Device(
@@ -25,7 +25,7 @@ class Device(
         val response = client.httpClient.post {
             url {
                 takeFrom(client.baseUrl)
-                path("api", "2", "devices", client.username, "${client.deviceId}.json")
+                appendPathSegments("api", "2", "devices", client.username, "${client.deviceId}.json")
             }
 
             contentType(ContentType.Application.Json)

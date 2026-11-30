@@ -70,11 +70,11 @@ dependencies {
     implementation(libs.room.ktx)
     ksp(libs.room.compiler)
 
-    // ONNX Runtime for ad_tagger.onnx
-    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.20.0")
+    // ONNX Runtime for ad_tagger.onnx (1.22.0+ ships 16 KB-aligned libonnxruntime4j_jni.so)
+    implementation("com.microsoft.onnxruntime:onnxruntime-android:1.22.0")
 
     testImplementation(libs.junit)
     testImplementation("org.json:json:20240303")
-    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.20.0")
+    testImplementation("com.microsoft.onnxruntime:onnxruntime:1.22.0")
     testImplementation("androidx.room:room-testing:${libs.versions.room.get()}")
 }

@@ -13,7 +13,7 @@ import io.ktor.client.request.setBody
 import io.ktor.client.statement.bodyAsText
 import io.ktor.http.ContentType
 import io.ktor.http.contentType
-import io.ktor.http.path
+import io.ktor.http.appendPathSegments
 import io.ktor.http.takeFrom
 
 class Subscriptions(
@@ -34,7 +34,7 @@ class Subscriptions(
         val response = client.httpClient.post {
             url {
                 takeFrom(client.baseUrl)
-                path("index.php", "apps", "gpoddersync", "subscription_change", "create")
+                appendPathSegments("index.php", "apps", "gpoddersync", "subscription_change", "create")
             }
 
             contentType(ContentType.Application.Json)
@@ -66,7 +66,7 @@ class Subscriptions(
         val response = client.httpClient.get {
             url {
                 takeFrom(client.baseUrl)
-                path("index.php", "apps", "gpoddersync", "subscriptions")
+                appendPathSegments("index.php", "apps", "gpoddersync", "subscriptions")
             }
 
             parameter("since", since)
