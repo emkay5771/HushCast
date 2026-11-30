@@ -283,6 +283,29 @@ class SpeakerEmbedder:
         if req == "cpu":
             providers = ["CPUExecutionProvider"]
         elif "CUDAExecutionProvider" in avail:
+            # Ensure ORT finds cuDNN/cuBLAS shipped by PyTorch's nvidia-* wheels
+            if hasattr(ort, "preload_dlls"):
+                try:
+                    ort.preload_dlls()
+                except Exception:
+                    pass
+            else:
+                try:
+                    import ctypes
+                    import sysconfig
+
+                    nv_root = Path(sysconfig.get_paths()["purelib"]) / "nvidia"
+                    for sub in ("cublas/lib", "cudnn/lib", "cufft/lib"):
+                        d = nv_root / sub
+                        if d.is_dir():
+                            for so in sorted(d.glob("*.so*")):
+                                if so.is_file():
+                                    try:
+                                        ctypes.CDLL(str(so), mode=ctypes.RTLD_GLOBAL)
+                                    except OSError:
+                                        pass
+                except Exception:
+                    pass
             providers = ["CUDAExecutionProvider", "CPUExecutionProvider"]
         else:
             providers = ["CPUExecutionProvider"]
