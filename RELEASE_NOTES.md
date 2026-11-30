@@ -1,3 +1,15 @@
+# HushCast v1.0.56-hushcast
+
+## What's New
+- **Android 16 Live Activity promotion & smoother progress**: Switched download/analysis notifications to a silent `IMPORTANCE_DEFAULT` channel (`episode_downloads_live`) so Android 16 promotes Live Activity status chips instead of demoting them, synchronized notification updates, and added continuous `88–95%` progress updates while large audio downloads finish after cloud analysis completes.
+- **Hardened 100% self-hosted Modal cloud pipeline (L4)**: Switched to multilingual `parakeet-tdt-0.6b-v3` (catching non-English geo-served DAI ads), zero-false-positive `MMS_FA` CTC profanity recovery (`99.4%` parity with Whisper, `fp16` alignment), `WeSpeaker` neural CUDA diarization (`scipy` $O(N^2)$ UPGMA separating 4+ hosts + ad voiceovers), pinned `L4` (`$0.80/hr`) with `30s` scaledown, and fixed back-to-back multi-job GPU stability.
+
+## Fixes
+- **Safe stream-to-local playback swap**: Switching from a live remote DAI stream to the downloaded local file now preserves active end-of-episode/end-of-chapter sleep timers, pending Undo state, remote play-state sync, and `IDLE`/`ENDED` playback states without blocking the main thread.
+- **Editorial-safe ad boundaries & transcript sync**: Hardened ad boundary snapping to never cross editorial words or overlap adjacent ads, applied safety circuit breakers after fingerprint merging, and kept `segments`/`nWords` in lockstep when CTC profanity words are inserted.
+
+---
+
 # HushCast v1.0.55-hushcast
 
 ## What's New
