@@ -53,12 +53,12 @@ object AdPostProcessor {
         for (g in gaps) {
             if (g.width < minGapSec) continue
             val d = when {
-                g.end < boundary -> boundary - g.end
-                g.start > boundary -> g.start - boundary
+                g.endSec < boundary -> boundary - g.endSec
+                g.startSec > boundary -> g.startSec - boundary
                 else -> 0.0
             }
             if (d > windowSec) continue
-            val mid = 0.5 * (g.start + g.end)
+            val mid = 0.5 * (g.startSec + g.endSec)
             val target = min(max(mid, boundary - windowSec), boundary + windowSec)
             val t = if ((target - boundary) * outward > 0.0) tau / 2.0 else tau
             val effWidth = min(g.width, 2.0)
