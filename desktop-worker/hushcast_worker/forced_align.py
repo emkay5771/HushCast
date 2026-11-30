@@ -295,7 +295,8 @@ class ForcedAligner:
                     len(ctc_hits),
                 )
 
-        _free_device_cache(self._device)
+        if self._device != "cuda":
+            _free_device_cache(self._device)
 
         if scores_log:
             arr_s = np.asarray(scores_log, dtype=np.float32)
