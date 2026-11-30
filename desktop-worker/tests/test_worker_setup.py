@@ -13,9 +13,9 @@ from pathlib import Path
 
 import pytest
 
-import hushcast_worker.cli as cli
-import hushcast_worker.storage as storage
-from hushcast_worker.storage import ModelVerifier, WorkerCache, download_verified
+import hushpod_worker.cli as cli
+import hushpod_worker.storage as storage
+from hushpod_worker.storage import ModelVerifier, WorkerCache, download_verified
 
 # ---- download_verified / ModelVerifier --------------------------------------------------------
 
@@ -142,7 +142,7 @@ def test_download_verified_resumes_and_recovers_from_stale_part(tmp_path: Path, 
 
 
 def test_delete_audio_keeps_bundle_and_index(tmp_path: Path) -> None:
-    from hushcast_worker.models import DesktopAnalysisBundle, WordIndexBlobDto
+    from hushpod_worker.models import DesktopAnalysisBundle, WordIndexBlobDto
 
     cache = WorkerCache(tmp_path / "cache")
     sha = "d" * 64
@@ -214,14 +214,14 @@ def test_setup_downloads_each_profile_model_with_its_digest(tmp_path: Path, monk
         expected.append((cli.MMS_FA_CHECKPOINT.filename, cli.MMS_FA_CHECKPOINT.sha256, cli.MMS_FA_CHECKPOINT.size))
     except Exception:
         pass
-    from hushcast_worker.diarizer import SPEAKER_MODEL_FILENAME, SPEAKER_MODEL_SHA256, SPEAKER_MODEL_SIZE
+    from hushpod_worker.diarizer import SPEAKER_MODEL_FILENAME, SPEAKER_MODEL_SHA256, SPEAKER_MODEL_SIZE
 
     expected.append((SPEAKER_MODEL_FILENAME, SPEAKER_MODEL_SHA256, SPEAKER_MODEL_SIZE))
     assert calls == expected
 
 
 def test_launchd_plist_has_keepalive_logs_and_env(tmp_path: Path) -> None:
-    args = ["/usr/local/bin/hushcast-worker", "--port", "8765", "--data-dir", str(tmp_path)]
+    args = ["/usr/local/bin/hushpod-worker", "--port", "8765", "--data-dir", str(tmp_path)]
     plist = plistlib.loads(cli.build_launchd_plist(args, tmp_path, env={"HUSHCAST_MAX": "1"}).encode())
     assert plist["Label"] == "com.hushcast.worker"
     assert plist["ProgramArguments"] == args

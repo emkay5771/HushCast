@@ -27,7 +27,7 @@ from .server import create_app
 from .models import health_schema_problems
 from .storage import ModelVerifier, WorkerCache, download_verified, sha256_file
 
-logger = logging.getLogger("hushcast_worker.cli")
+logger = logging.getLogger("hushpod_worker.cli")
 
 # V21: every file `setup` downloads is pinned to an immutable revision and checked by SHA-256.
 # Digests come from the Hugging Face API (`/api/models/<repo>/revision/<sha>?blobs=true`,
@@ -217,8 +217,8 @@ def _run_smoke_test(backend: LocalMlBackend) -> bool:
 
 
 def _service_program_args(data_dir: Path, port: int) -> list[str]:
-    exe = shutil.which("hushcast-worker")
-    base = [exe] if exe else [sys.executable, "-m", "hushcast_worker.cli"]
+    exe = shutil.which("hushpod-worker")
+    base = [exe] if exe else [sys.executable, "-m", "hushpod_worker.cli"]
     return base + ["--port", str(port), "--data-dir", str(data_dir)]
 
 
@@ -250,7 +250,7 @@ def build_systemd_unit(program_args: list[str], data_dir: Path) -> str:
     exec_start = " ".join(shlex.quote(a) for a in program_args)
     return (
         "[Unit]\n"
-        "Description=HushCast desktop worker\n"
+        "Description=HushPod desktop worker\n"
         "After=network-online.target\n"
         "Wants=network-online.target\n\n"
         "[Service]\n"
@@ -286,16 +286,16 @@ def _print_service_snippet(data_dir: Path, port: int) -> None:
         print(f"  Stop: launchctl bootout gui/$(id -u)/{LAUNCHD_LABEL}")
         print("  For HTTPS, add --tls-cert/--tls-key (and their paths) to ProgramArguments.")
     else:
-        print("\nOptional systemd user service (~/.config/systemd/user/hushcast-worker.service):\n")
+        print("\nOptional systemd user service (~/.config/systemd/user/hushpod-worker.service):\n")
         print(build_systemd_unit(args, data_dir))
-        print("  Enable: systemctl --user daemon-reload && systemctl --user enable --now hushcast-worker")
-        print("  Logs:   journalctl --user -u hushcast-worker -f")
+        print("  Enable: systemctl --user daemon-reload && systemctl --user enable --now hushpod-worker")
+        print("  Logs:   journalctl --user -u hushpod-worker -f")
 
 
 def _run_setup(data_dir: Path, ad_tagger_onnx: Optional[Path], profile: str, skip_smoke: bool) -> int:
     models_dir = data_dir / "models"
     models_dir.mkdir(parents=True, exist_ok=True)
-    print(f"HushCast Worker Setup v{__version__} (profile={profile})")
+    print(f"HushPod Worker Setup v{__version__} (profile={profile})")
     print(f"Models directory: {models_dir}")
 
     for tool in ("ffmpeg", "ffprobe"):
@@ -367,7 +367,7 @@ def _run_pair(data_dir: Path, port: int, cli_token: Optional[str], tls_cert: Opt
         return 1
     scheme = "https" if tls_cert else "http"
     primary_url = f"{scheme}://{lan_ips[0]}:{port}"
-    print(f"HushCast Worker Pairing (v{__version__})")
+    print(f"HushPod Worker Pairing (v{__version__})")
     for ip in lan_ips:
         print(f"  Candidate URL: {scheme}://{ip}:{port}")
     print(f"  Pairing Token: {token}")
@@ -424,10 +424,10 @@ def check_health(
 
 def _run_health_check(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(
-        prog="hushcast-worker health-check",
+        prog="hushpod-worker health-check",
         description="Check a deployed worker's /v1/health (status 200 and the current schema).",
     )
-    parser.add_argument("--url", required=True, help="Worker base URL, e.g. https://<you>--hushcast-worker-fastapi-app.modal.run")
+    parser.add_argument("--url", required=True, help="Worker base URL, e.g. https://<you>--hushpod-worker-fastapi-app.modal.run")
     parser.add_argument("--attempts", type=int, default=6)
     parser.add_argument("--delay", type=float, default=10.0, help="Seconds between attempts")
     parser.add_argument("--timeout", type=float, default=60.0, help="Per-request timeout in seconds")
@@ -457,8 +457,8 @@ def main() -> None:
     )
 
     if len(sys.argv) > 1 and sys.argv[1] == "setup":
-        setup_parser = argparse.ArgumentParser(prog="hushcast-worker setup")
-        setup_parser.add_argument("--data-dir", type=Path, default=Path.home() / ".hushcast-worker")
+        setup_parser = argparse.ArgumentParser(prog="hushpod-worker setup")
+        setup_parser.add_argument("--data-dir", type=Path, default=Path.home() / ".hushpod-worker")
         setup_parser.add_argument("--ad-tagger-onnx", type=Path, default=None)
         setup_parser.add_argument(
             "--profile",
@@ -473,8 +473,8 @@ def main() -> None:
         )
 
     if len(sys.argv) > 1 and sys.argv[1] == "pair":
-        pair_parser = argparse.ArgumentParser(prog="hushcast-worker pair")
-        pair_parser.add_argument("--data-dir", type=Path, default=Path.home() / ".hushcast-worker")
+        pair_parser = argparse.ArgumentParser(prog="hushpod-worker pair")
+        pair_parser.add_argument("--data-dir", type=Path, default=Path.home() / ".hushpod-worker")
         pair_parser.add_argument("--port", type=int, default=8765)
         pair_parser.add_argument("--token", default=None)
         pair_parser.add_argument("--tls-cert", type=Path, default=None, help="Show an https URL and the cert fingerprint")
@@ -484,13 +484,13 @@ def main() -> None:
     if len(sys.argv) > 1 and sys.argv[1] == "health-check":
         raise SystemExit(_run_health_check(sys.argv[2:]))
 
-    parser = argparse.ArgumentParser(description="HushCast Desktop Companion Worker")
+    parser = argparse.ArgumentParser(description="HushPod Desktop Companion Worker")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument(
         "--data-dir",
         type=Path,
-        default=Path.home() / ".hushcast-worker",
+        default=Path.home() / ".hushpod-worker",
         help="Directory for cached episodes, models, and pairing token",
     )
     parser.add_argument(
@@ -579,7 +579,7 @@ def main() -> None:
     display_host = lan_ip or "127.0.0.1"
     scheme = "https" if ssl_kwargs else "http"
     worker_url = f"{scheme}://{display_host}:{args.port}"
-    print(f"HushCast Desktop Worker v{__version__} ({detect_accelerator().upper()})")
+    print(f"HushPod Desktop Worker v{__version__} ({detect_accelerator().upper()})")
     print(f"  URL:           {worker_url}")
     for extra_ip in lan_ips[1:]:
         print(f"  Alt URL:       {scheme}://{extra_ip}:{args.port}")

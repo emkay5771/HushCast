@@ -3,9 +3,9 @@ requires = ["setuptools>=68.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "hushcast-worker"
+name = "hushpod-worker"
 version = "0.1.0"
-description = "Headless LAN companion worker for HushCast (Mac/Desktop GPU transcription & ad-tagging)"
+description = "Headless LAN companion worker for HushPod (Mac/Desktop GPU transcription & ad-tagging)"
 readme = "README.md"
 requires-python = ">=3.10"
 dependencies = [
@@ -35,7 +35,7 @@ deploy = [
 ]
 
 [project.scripts]
-hushcast-worker = "hushcast_worker.cli:main"
+hushpod-worker = "hushpod_worker.cli:main"
 
 [tool.setuptools.packages.find]
-include = ["hushcast_worker*"]
+include = ["hushpod_worker*"]

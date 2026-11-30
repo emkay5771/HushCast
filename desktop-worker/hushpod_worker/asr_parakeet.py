@@ -1,5 +1,5 @@
 """
-NVIDIA Parakeet TDT 0.6B v2/v3 ASR backend for HushCast Cloud & Desktop Workers.
+NVIDIA Parakeet TDT 0.6B v2/v3 ASR backend for HushPod Cloud & Desktop Workers.
 
 Supports:
 - CUDA / CPU via `onnx-asr` (`nemo-parakeet-tdt-0.6b-v3` with fp32/CUDA or int8/CPU)
@@ -25,7 +25,7 @@ import numpy as np
 from .ad_tagger import split_sentences
 from .models import SegmentDto, WordDto
 
-logger = logging.getLogger("hushcast_worker.asr_parakeet")
+logger = logging.getLogger("hushpod_worker.asr_parakeet")
 
 # Official 25 European languages supported by nvidia/parakeet-tdt-0.6b-v3
 PARAKEET_V3_LANGUAGES: frozenset[str] = frozenset({

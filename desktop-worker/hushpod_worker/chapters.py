@@ -16,7 +16,7 @@ import numpy as np
 
 from .models import AdSegmentDto, DesktopChapterDto, SegmentDto
 
-logger = logging.getLogger("hushcast_worker.chapters")
+logger = logging.getLogger("hushpod_worker.chapters")
 
 _CHAT_LLM_LOCK = threading.Lock()
 _CACHED_CHAT_LLM: Optional[tuple[str, int, Any]] = None

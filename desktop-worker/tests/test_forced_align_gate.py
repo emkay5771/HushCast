@@ -5,13 +5,13 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from hushcast_worker.forced_align import (
+from hushpod_worker.forced_align import (
     MIN_WORD_SCORE,
     ForcedAligner,
     count_alignable_words,
 )
-from hushcast_worker.models import SegmentDto, WordDto
-from hushcast_worker.pipeline import FEED_ALIGN_MIN_FRACTION, feed_alignment_accepted
+from hushpod_worker.models import SegmentDto, WordDto
+from hushpod_worker.pipeline import FEED_ALIGN_MIN_FRACTION, feed_alignment_accepted
 
 SR = 16000
 
@@ -209,7 +209,7 @@ def test_batched_emissions_match_one_at_a_time() -> None:
     torchaudio = pytest.importorskip("torchaudio")
     from torchaudio.pipelines._wav2vec2.utils import _Wav2Vec2Model
 
-    from hushcast_worker.forced_align import _is_batchable
+    from hushpod_worker.forced_align import _is_batchable
 
     def _tiny(extractor_mode: str):
         torch.manual_seed(0)

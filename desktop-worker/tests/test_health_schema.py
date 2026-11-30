@@ -6,8 +6,8 @@ import json
 
 import httpx
 
-from hushcast_worker.cli import check_health
-from hushcast_worker.models import PIPELINE_VERSION, DesktopHealthResponse, health_schema_problems
+from hushpod_worker.cli import check_health
+from hushpod_worker.models import PIPELINE_VERSION, DesktopHealthResponse, health_schema_problems
 
 
 def _valid_body(**overrides) -> dict:
@@ -66,7 +66,7 @@ def test_check_health_retries_cold_start_then_validates() -> None:
     sleeps: list[float] = []
     with httpx.Client(transport=httpx.MockTransport(handler)) as client:
         problems = check_health(
-            "https://acme--hushcast-worker-fastapi-app.modal.run/",
+            "https://acme--hushpod-worker-fastapi-app.modal.run/",
             attempts=3,
             delay_sec=7.0,
             expect_deployment="modal",
@@ -74,7 +74,7 @@ def test_check_health_retries_cold_start_then_validates() -> None:
             sleep=sleeps.append,
         )
     assert problems == []
-    assert seen == ["https://acme--hushcast-worker-fastapi-app.modal.run/v1/health"] * 3
+    assert seen == ["https://acme--hushpod-worker-fastapi-app.modal.run/v1/health"] * 3
     assert sleeps == [7.0, 7.0]
 
 
@@ -102,7 +102,7 @@ def test_check_health_fails_on_non_200_and_schema_mismatch() -> None:
 
 
 def test_health_check_cli_exit_codes(monkeypatch, capsys) -> None:
-    import hushcast_worker.cli as cli
+    import hushpod_worker.cli as cli
 
     monkeypatch.setattr(cli, "check_health", lambda url, **kw: [])
     assert cli._run_health_check(["--url", "https://w.example", "--expect-deployment", "modal"]) == 0

@@ -5,9 +5,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from hushcast_worker.ad_tagger import split_sentences
-from hushcast_worker.models import PIPELINE_VERSION, WordDto
-from hushcast_worker.transcript_repair import (
+from hushpod_worker.ad_tagger import split_sentences
+from hushpod_worker.models import PIPELINE_VERSION, WordDto
+from hushpod_worker.transcript_repair import (
     PROMPT_SENTENCE,
     build_initial_prompt,
     find_hard_cuts,
@@ -291,7 +291,7 @@ def _fw_seg(words: list[WordDto]):
 
 
 def test_faster_whisper_path_prompt_leak_repair_and_flat_split() -> None:
-    from hushcast_worker.pipeline import _transcribe_faster_whisper
+    from hushpod_worker.pipeline import _transcribe_faster_whisper
 
     prompt = build_initial_prompt("Acquired", "NVIDIA Part III", "en")
     leak = _seq(1.0, 0.3, ["Hello,", "and", "welcome", "back", "to", "the", "show."])
@@ -349,7 +349,7 @@ def test_find_hard_cuts_catches_mid_sentence_gap_under_800ms() -> None:
 
 
 def test_faster_whisper_preserves_subword_punctuation_and_numbers() -> None:
-    from hushcast_worker.pipeline import _transcribe_faster_whisper
+    from hushpod_worker.pipeline import _transcribe_faster_whisper
 
     raw_words = [
         _w(0.0, 0.2, " Over"),

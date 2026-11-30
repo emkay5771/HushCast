@@ -36,7 +36,7 @@ class AdSegmentDto(BaseModel):
 class DesktopChapterDto(BaseModel):
     startMs: int
     title: str
-    source: str = "auto"  # "podcast" (ID3/MP4/RSS) or "auto" (HushCast AI)
+    source: str = "auto"  # "podcast" (ID3/MP4/RSS) or "auto" (HushPod AI)
 
 
 PIPELINE_VERSION = 6

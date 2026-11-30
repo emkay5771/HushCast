@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 import numpy as np
 
-from hushcast_worker.models import (
+from hushpod_worker.models import (
     AdSegmentDto,
     DesktopAnalysisBundle,
     DesktopChapterDto,
@@ -17,8 +17,8 @@ from hushcast_worker.models import (
     WordDto,
     WordIndexBlobDto,
 )
-from hushcast_worker.server import create_app
-from hushcast_worker.storage import WorkerCache
+from hushpod_worker.server import create_app
+from hushpod_worker.storage import WorkerCache
 
 
 class FakeBackend:
@@ -172,7 +172,7 @@ def test_job_lifecycle_auth_and_sha256_serving(tmp_path: Path) -> None:
         )
         assert audio_res.status_code == 200
         assert audio_res.content == payload
-        assert audio_res.headers["X-HushCast-Sha256"] == expected_sha
+        assert audio_res.headers["X-HushPod-Sha256"] == expected_sha
 
         # Semantic search across cached episodes
         search_res = client.post(
@@ -277,7 +277,7 @@ def test_models_not_ready_returns_503(tmp_path: Path) -> None:
 
 def test_ssrf_validation_blocks_loopback_metadata_and_private_lan() -> None:
     import pytest
-    from hushcast_worker.audio import validate_fetch_url
+    from hushpod_worker.audio import validate_fetch_url
 
     for bad in (
         "file:///etc/passwd",
@@ -336,8 +336,8 @@ def test_cancel_job_and_job_persistence(tmp_path: Path) -> None:
 
 
 def test_ad_tagger_decoder_and_pitch_parity() -> None:
-    from hushcast_worker.ad_tagger import compute_segment_features, decode_ad_segments
-    from hushcast_worker.audio import estimate_pitch_hz
+    from hushpod_worker.ad_tagger import compute_segment_features, decode_ad_segments
+    from hushpod_worker.audio import estimate_pitch_hz
 
     segs = [
         SegmentDto(start=0.0, end=2.0, text="Welcome back.", nWords=2, speaker=0),
@@ -429,7 +429,7 @@ def test_submit_job_inflight_dedup_and_force_cancel(tmp_path: Path) -> None:
 
 
 def test_b11_audio_only_clear_preserves_bundles_and_index(tmp_path: Path) -> None:
-    from hushcast_worker.models import DesktopAnalysisBundle, WordIndexBlobDto
+    from hushpod_worker.models import DesktopAnalysisBundle, WordIndexBlobDto
 
     cache = WorkerCache(tmp_path / "cache")
     sha = "a" * 64
@@ -463,7 +463,7 @@ def test_b11_audio_only_clear_preserves_bundles_and_index(tmp_path: Path) -> Non
 
 
 def test_a9_save_reprocessed_updates_index_and_invalidates_search_cache(tmp_path: Path) -> None:
-    from hushcast_worker.models import AdSegmentDto, DesktopAnalysisBundle, WordIndexBlobDto
+    from hushpod_worker.models import AdSegmentDto, DesktopAnalysisBundle, WordIndexBlobDto
 
     cache = WorkerCache(tmp_path / "cache")
     sha = "b" * 64
@@ -510,14 +510,14 @@ def test_a9_save_reprocessed_updates_index_and_invalidates_search_cache(tmp_path
 
 
 def test_a3_frame_extractor_24k_kweight_18bands_and_sentence_splitter() -> None:
-    from hushcast_worker.ad_tagger import (
+    from hushpod_worker.ad_tagger import (
         SR,
         compute_segment_features,
         extract_audio_frames,
         find_ad_candidates,
         split_sentences,
     )
-    from hushcast_worker.models import WordDto
+    from hushpod_worker.models import WordDto
 
     # 1.2s of 24 kHz stereo audio (mid = 440 Hz sine, side = 220 Hz sine)
     t = np.arange(int(SR * 1.2), dtype=np.float32) / float(SR)
@@ -554,7 +554,7 @@ def test_a3_frame_extractor_24k_kweight_18bands_and_sentence_splitter() -> None:
 
 def test_v22_parse_srt_vtt_and_one_word_json_and_a8_lang() -> None:
     import json
-    from hushcast_worker.pipeline import _normalize_whisper_language, _parse_feed_transcript
+    from hushpod_worker.pipeline import _normalize_whisper_language, _parse_feed_transcript
 
     assert _normalize_whisper_language(None) == "en"
     assert _normalize_whisper_language("auto") == "en"
@@ -702,7 +702,7 @@ def test_v17_delete_audio_waits_for_running_job(tmp_path: Path) -> None:
 
 
 def test_health_reports_queue_position_and_cold_start(tmp_path: Path) -> None:
-    from hushcast_worker.models import health_schema_problems
+    from hushpod_worker.models import health_schema_problems
 
     class WarmBackend(FakeBackend):
         def models_loaded(self) -> bool:

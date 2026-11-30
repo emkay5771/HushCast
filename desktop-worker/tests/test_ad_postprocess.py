@@ -2,14 +2,14 @@ from __future__ import annotations
 
 import numpy as np
 
-from hushcast_worker.ad_tagger import (
+from hushpod_worker.ad_tagger import (
     AudioFrames,
     apply_ad_circuit_breakers,
     bridge_adjacent_ads,
     postprocess_ad_segments,
     refine_ad_boundaries,
 )
-from hushcast_worker.models import AdSegmentDto, WordDto
+from hushpod_worker.models import AdSegmentDto, WordDto
 
 
 def _make_ad(start_s: float, end_s: float, *, conf: float = 0.95, cls: str = "sponsor_ad", high: bool = True, label: str = "Sponsor / Ad") -> AdSegmentDto:

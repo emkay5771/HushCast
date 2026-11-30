@@ -3,8 +3,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 
-from hushcast_worker import ad_tagger
-from hushcast_worker.ad_tagger import (
+from hushpod_worker import ad_tagger
+from hushpod_worker.ad_tagger import (
     HOP,
     PAD_LEFT,
     PAD_RIGHT,
@@ -16,7 +16,7 @@ from hushcast_worker.ad_tagger import (
     decode_ad_segments,
     extract_audio_frames,
 )
-from hushcast_worker.models import SegmentDto
+from hushpod_worker.models import SegmentDto
 
 # --- rounding parity with E/engine/Decoder.kt ---------------------------------------------------
 

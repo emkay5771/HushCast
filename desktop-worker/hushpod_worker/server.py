@@ -37,7 +37,7 @@ from .models import (
 from .pipeline import AnalysisBackend, detect_accelerator
 from .storage import WorkerCache, normalize_sha256
 
-logger = logging.getLogger("hushcast_worker.server")
+logger = logging.getLogger("hushpod_worker.server")
 
 AudioDownloader = Callable[
     [str, Path, Optional[Callable[[int, int], None]]], Awaitable[tuple[str, str]]
@@ -221,7 +221,7 @@ def create_app(
             await asyncio.to_thread(persist_executor.shutdown, wait=True)
 
     app = FastAPI(
-        title="HushCast Desktop Worker",
+        title="HushPod Desktop Worker",
         version=__version__,
         docs_url=None if public_deployment else "/docs",
         redoc_url=None if public_deployment else "/redoc",
@@ -371,7 +371,7 @@ def create_app(
         if not hmac.compare_digest(provided.encode("utf-8"), token.encode("utf-8")):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid or missing HushCast pairing token",
+                detail="Invalid or missing HushPod pairing token",
             )
 
     def _backend_health() -> Optional[dict]:
@@ -397,7 +397,7 @@ def create_app(
         if info is None:
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-                detail="Worker models or ML dependencies are not ready. Run 'hushcast-worker setup'.",
+                detail="Worker models or ML dependencies are not ready. Run 'hushpod-worker setup'.",
             )
         active_title = None
         if active_gpu_job_id and active_gpu_job_id in jobs:
@@ -912,7 +912,7 @@ def create_app(
             path=audio,
             media_type=cache.get_content_type(clean_sha),
             headers={
-                "X-HushCast-Sha256": clean_sha,
+                "X-HushPod-Sha256": clean_sha,
                 "ETag": f'"{clean_sha}"',
             },
         )

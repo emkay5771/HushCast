@@ -1,4 +1,4 @@
-"""Modal serverless GPU deployment for HushCast Desktop/Cloud Worker.
+"""Modal serverless GPU deployment for HushPod Desktop/Cloud Worker.
 
 Architecture (V1 / B10 / V2):
 - CPU-only `@modal.asgi_app` serves API, long-polling, search, and cached bundle/audio downloads.
@@ -65,7 +65,7 @@ CHAT_URL = (
     "Qwen2.5-3B-Instruct-Q4_K_M.gguf"
 )
 _AD_TAGGER_URL = (
-    f"https://raw.githubusercontent.com/emkay5771/HushCast/{AD_TAGGER_REF}/"
+    f"https://raw.githubusercontent.com/emkay5771/HushPod/{AD_TAGGER_REF}/"
     "model/ad_tagger.onnx"
 )
 MMS_FA_URL = "https://dl.fbaipublicfiles.com/mms/torchaudio/ctc_alignment_mling_uroman/model.pt"
@@ -148,7 +148,7 @@ _LOCAL_AD_TAGGER_CANDIDATES = [
     Path(__file__).resolve().parent.parent / "model/ad_tagger.onnx",
     Path(__file__).resolve().parent.parent / "core/automute-engine/src/main/assets/ad_tagger.onnx",
     Path(__file__).resolve().parent / "ad_tagger.onnx",
-    Path.home() / ".hushcast-worker/models/ad_tagger.onnx",
+    Path.home() / ".hushpod-worker/models/ad_tagger.onnx",
 ]
 _LOCAL_AD_TAGGER = next((p for p in _LOCAL_AD_TAGGER_CANDIDATES if p.exists()), None)
 
@@ -214,7 +214,7 @@ _GPU_IMPORT_CHECK = (
 _cpu_image = (
     modal.Image.debian_slim(python_version="3.11")
     .pip_install(*CPU_IMAGE_PINS)
-    .add_local_python_source("hushcast_worker")
+    .add_local_python_source("hushpod_worker")
 )
 
 # V14 / V19 / W3 / W11: Heavy CUDA builds ordered first, app source last
@@ -275,7 +275,7 @@ if _LOCAL_AD_TAGGER is not None:
         remote_path=str(BUNDLED_AD_TAGGER),
     )
 
-gpu_image = _gpu_base_image.add_local_python_source("hushcast_worker")
+gpu_image = _gpu_base_image.add_local_python_source("hushpod_worker")
 
 
 def _sha256_file(path: Path) -> str:
@@ -349,7 +349,7 @@ def _ensure_models() -> dict[str, Any]:
     A file that was verified before is not re-hashed (see storage.ModelVerifier), so warm
     Volumes cost only a stat per file. Returns {"changed": bool, "failed": [optional paths]}.
     """
-    from hushcast_worker.storage import ModelVerifier, download_verified
+    from hushpod_worker.storage import ModelVerifier, download_verified
 
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
     CACHE_DIR.mkdir(parents=True, exist_ok=True)
@@ -449,7 +449,7 @@ def setup_models() -> None:
     volume.commit()
     if status["failed"]:
         print(f"Optional models not available: {', '.join(status['failed'])}")
-    print("All HushCast models are ready in Modal Volume 'hushcast-data'.")
+    print("All HushPod models are ready in Modal Volume 'hushcast-data'.")
 
 
 @app.cls(
@@ -477,13 +477,13 @@ class GpuWorker:
             try:
                 volume.commit()
             except Exception:
-                logging.getLogger("hushcast_worker.modal").warning("Volume commit after model download failed", exc_info=True)
+                logging.getLogger("hushpod_worker.modal").warning("Volume commit after model download failed", exc_info=True)
         os.environ.setdefault("HUSHCAST_FASTER_WHISPER_COMPUTE", "int8_float16")
         using_parakeet = os.environ.get("HUSHCAST_ASR_ENGINE", "").strip().lower() == "parakeet"
         if not using_parakeet:
             _use_local_faster_whisper()
-        from hushcast_worker.pipeline import LocalMlBackend
-        from hushcast_worker.storage import WorkerCache
+        from hushpod_worker.pipeline import LocalMlBackend
+        from hushpod_worker.storage import WorkerCache
 
         max_cache = int(os.environ.get("HUSHCAST_MAX_CACHE_BYTES", str(20 * 1024 * 1024 * 1024)))
         self.cache = WorkerCache(CACHE_DIR, max_cache_bytes=max_cache, backfill_meta=False)
@@ -502,7 +502,7 @@ class GpuWorker:
                 try:
                     volume.commit()
                 except Exception:
-                    logging.getLogger("hushcast_worker.modal").warning("Volume commit after Parakeet download failed", exc_info=True)
+                    logging.getLogger("hushpod_worker.modal").warning("Volume commit after Parakeet download failed", exc_info=True)
             _use_local_faster_whisper()
         gpu_name = "NVIDIA L4/T4"
         try:
@@ -556,11 +556,11 @@ class GpuWorker:
         staged_content_type: Optional[str] = None,
     ) -> None:
         import asyncio
-        from hushcast_worker.audio import download_audio_streaming_sha256
-        from hushcast_worker.models import DesktopJobRequest, JobStage, JobState, PIPELINE_VERSION
-        from hushcast_worker.server import _classify_error, _infer_stage
+        from hushpod_worker.audio import download_audio_streaming_sha256
+        from hushpod_worker.models import DesktopJobRequest, JobStage, JobState, PIPELINE_VERSION
+        from hushpod_worker.server import _classify_error, _infer_stage
 
-        log = logging.getLogger("hushcast_worker.modal")
+        log = logging.getLogger("hushpod_worker.modal")
         req = DesktopJobRequest(**req_dict)
         # Every flush replaces the whole entry, so carry over what only the web tier knows
         # (callId for DELETE /v1/jobs, its createdAt). One read, at start.
@@ -987,8 +987,8 @@ def fastapi_app():
     from fastapi import Body, Depends, FastAPI, Header, HTTPException, Query, Request
     from fastapi.middleware.gzip import GZipMiddleware
     from fastapi.responses import FileResponse, Response
-    from hushcast_worker import __version__
-    from hushcast_worker.models import (
+    from hushpod_worker import __version__
+    from hushpod_worker.models import (
         PIPELINE_VERSION,
         DesktopHealthResponse,
         DesktopJobRequest,
@@ -998,13 +998,13 @@ def fastapi_app():
         JobStage,
         JobState,
     )
-    from hushcast_worker.storage import WorkerCache, normalize_sha256
+    from hushpod_worker.storage import WorkerCache, normalize_sha256
 
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
     )
-    log = logging.getLogger("hushcast_worker.modal")
+    log = logging.getLogger("hushpod_worker.modal")
     token = (os.environ.get("HUSHPOD_WORKER_TOKEN") or os.environ.get("HUSHCAST_WORKER_TOKEN") or "").strip()
     gateway_secret = (os.environ.get("HUSHPOD_GATEWAY_SECRET") or os.environ.get("HUSHCAST_GATEWAY_SECRET") or "").strip()
     if not token and not gateway_secret:
@@ -1028,8 +1028,8 @@ def fastapi_app():
 
     def _require_auth(
         authorization: Optional[str] = Header(default=None),
-        x_hushcast_token: Optional[str] = Header(default=None, alias="X-HushCast-Token"),
-        x_hushcast_gateway_secret: Optional[str] = Header(default=None, alias="X-HushCast-Gateway-Secret"),
+        x_hushcast_token: Optional[str] = Header(default=None, alias="X-HushPod-Token"),
+        x_hushcast_gateway_secret: Optional[str] = Header(default=None, alias="X-HushPod-Gateway-Secret"),
     ) -> None:
         if gateway_secret and x_hushcast_gateway_secret:
             if _constant_time_eq(x_hushcast_gateway_secret.strip(), gateway_secret):
@@ -1237,9 +1237,9 @@ def fastapi_app():
 @app.local_entrypoint()
 def pair_qr(url: str, token: str = "") -> None:
     """Print a scannable hushcast://pair QR code for your deployed Modal URL."""
-    from hushcast_worker.pairing import print_pairing_qr
+    from hushpod_worker.pairing import print_pairing_qr
 
-    print("HushCast Modal Worker")
+    print("HushPod Modal Worker")
     print(f"  URL:           {url.strip()}")
     if token:
         print(f"  Pairing Token: {token}")

@@ -8,12 +8,12 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
-from hushcast_worker.models import (
+from hushpod_worker.models import (
     DesktopAnalysisBundle,
     WordDto,
     WordIndexBlobDto,
 )
-from hushcast_worker.storage import WorkerCache
+from hushpod_worker.storage import WorkerCache
 
 
 def _import_modal_app_with_stub():
@@ -236,7 +236,7 @@ def test_modal_download_throttles_dict_calls_57mb(tmp_path: Path, monkeypatch) -
                 on_bytes(min(rec, total), total)
         return hashlib.sha256(b"57mb-audio").hexdigest(), "audio/mpeg"
 
-    import hushcast_worker.audio as audio_mod
+    import hushpod_worker.audio as audio_mod
 
     monkeypatch.setattr(audio_mod, "download_audio_streaming_sha256", _fake_download)
     monkeypatch.setattr(modal_app, "job_dict", counting_dict)
@@ -353,7 +353,7 @@ def test_run_job_keeps_web_call_id_and_passes_titles(tmp_path: Path, monkeypatch
         dest_path.write_bytes(b"fake")
         return hashlib.sha256(b"call-id-audio").hexdigest(), "audio/mpeg"
 
-    import hushcast_worker.audio as audio_mod
+    import hushpod_worker.audio as audio_mod
 
     web_entry = {
         "jobId": "job-call",
@@ -471,7 +471,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from hushcast_worker.models import health_schema_problems
+from hushpod_worker.models import health_schema_problems
 
 AUTH = {"Authorization": "Bearer test-token"}
 
@@ -561,7 +561,7 @@ def test_queued_job_is_not_stale_for_20_minutes(tmp_path: Path, monkeypatch) -> 
 )
 def test_run_job_returns_at_once_when_given_up_or_cancelled(tmp_path: Path, monkeypatch, entry_state, cancel_key) -> None:
     modal_app = _import_modal_app_with_stub()
-    import hushcast_worker.audio as audio_mod
+    import hushpod_worker.audio as audio_mod
 
     async def _must_not_download(*args, **kwargs):
         raise AssertionError("a given-up job must not download")
@@ -588,7 +588,7 @@ def test_run_job_returns_at_once_when_given_up_or_cancelled(tmp_path: Path, monk
 
 def test_download_progress_flushed_by_heartbeat_not_event_loop(tmp_path: Path, monkeypatch) -> None:
     modal_app = _import_modal_app_with_stub()
-    import hushcast_worker.audio as audio_mod
+    import hushpod_worker.audio as audio_mod
 
     monkeypatch.setattr(modal_app, "HEARTBEAT_DOWNLOAD_SEC", 0.01)
     monkeypatch.setattr(modal_app, "HEARTBEAT_SEC", 0.01)
@@ -638,7 +638,7 @@ def test_download_progress_flushed_by_heartbeat_not_event_loop(tmp_path: Path, m
 
 def test_heartbeat_keeps_gpu_health_fresh_during_a_job(tmp_path: Path, monkeypatch) -> None:
     modal_app = _import_modal_app_with_stub()
-    import hushcast_worker.audio as audio_mod
+    import hushpod_worker.audio as audio_mod
 
     monkeypatch.setattr(modal_app, "HEARTBEAT_DOWNLOAD_SEC", 0.01)
     monkeypatch.setattr(modal_app, "GPU_HEALTH_REFRESH_SEC", 0.02)
@@ -826,7 +826,7 @@ def test_model_downloads_are_pinned_with_sha256() -> None:
 
 def test_ensure_models_pins_hf_cache_and_goes_offline(tmp_path: Path, monkeypatch) -> None:
     modal_app = _import_modal_app_with_stub()
-    import hushcast_worker.storage as storage_mod
+    import hushpod_worker.storage as storage_mod
 
     requested: list[str] = []
 
@@ -946,13 +946,13 @@ def test_modal_gateway_secret_and_token_auth(tmp_path: Path, monkeypatch) -> Non
         assert client.get("/v1/episodes").status_code == 401
         # Wrong credentials
         assert client.get("/v1/episodes", headers={"Authorization": "Bearer wrong"}).status_code == 401
-        assert client.get("/v1/episodes", headers={"X-HushCast-Gateway-Secret": "wrong"}).status_code == 401
+        assert client.get("/v1/episodes", headers={"X-HushPod-Gateway-Secret": "wrong"}).status_code == 401
         # Valid BYO Bearer token
         assert client.get("/v1/episodes", headers={"Authorization": "Bearer byo-token-123"}).status_code == 200
-        # Valid X-HushCast-Token
-        assert client.get("/v1/episodes", headers={"X-HushCast-Token": "byo-token-123"}).status_code == 200
-        # Valid X-HushCast-Gateway-Secret
-        assert client.get("/v1/episodes", headers={"X-HushCast-Gateway-Secret": "gw-secret-456"}).status_code == 200
+        # Valid X-HushPod-Token
+        assert client.get("/v1/episodes", headers={"X-HushPod-Token": "byo-token-123"}).status_code == 200
+        # Valid X-HushPod-Gateway-Secret
+        assert client.get("/v1/episodes", headers={"X-HushPod-Gateway-Secret": "gw-secret-456"}).status_code == 200
         # Valid Gateway Secret as Bearer
         assert client.get("/v1/episodes", headers={"Authorization": "Bearer gw-secret-456"}).status_code == 200
 
@@ -966,8 +966,8 @@ def test_modal_auth_non_ascii_headers_return_401(tmp_path: Path, monkeypatch) ->
 
     app = modal_app.fastapi_app()
     with TestClient(app) as client:
-        assert client.get("/v1/episodes", headers={"X-HushCast-Gateway-Secret": b"t\xebst"}).status_code == 401
-        assert client.get("/v1/episodes", headers={"X-HushCast-Token": b"t\xebst"}).status_code == 401
+        assert client.get("/v1/episodes", headers={"X-HushPod-Gateway-Secret": b"t\xebst"}).status_code == 401
+        assert client.get("/v1/episodes", headers={"X-HushPod-Token": b"t\xebst"}).status_code == 401
         assert client.get("/v1/episodes", headers={"Authorization": b"Bearer t\xebst"}).status_code == 401
 
 
@@ -989,7 +989,7 @@ def test_modal_post_search_unified(tmp_path: Path, monkeypatch) -> None:
 
     monkeypatch.setattr(modal_app, "GpuWorker", _FakeGpuWorker)
     app = modal_app.fastapi_app()
-    headers = {"X-HushCast-Gateway-Secret": "gw-secret"}
+    headers = {"X-HushPod-Gateway-Secret": "gw-secret"}
     with TestClient(app) as client:
         # Blank query returns empty hits without invoking GPU embed_query
         blank = client.post("/v1/search", headers=headers, json={"query": "   ", "topK": 10})
@@ -1025,7 +1025,7 @@ def test_run_job_enforces_max_duration_sec(tmp_path: Path, monkeypatch) -> None:
         dest.write_bytes(payload)
         return hashlib.sha256(payload).hexdigest(), "audio/mpeg"
 
-    import hushcast_worker.audio as audio_mod
+    import hushpod_worker.audio as audio_mod
 
     monkeypatch.setattr(audio_mod, "download_audio_streaming_sha256", _fake_download)
 

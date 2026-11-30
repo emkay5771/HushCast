@@ -8,9 +8,9 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hushcast_worker import chapters, pipeline
-from hushcast_worker.models import JobState, WordDto
-from hushcast_worker.pipeline import (
+from hushpod_worker import chapters, pipeline
+from hushpod_worker.models import JobState, WordDto
+from hushpod_worker.pipeline import (
     FASTER_WHISPER_PINS,
     SPOT_CHECK_CLIP_S,
     LocalMlBackend,
@@ -60,7 +60,7 @@ def test_embedding_uses_batch_path(backend: LocalMlBackend, caplog) -> None:
     llm = _FakeLlama(batch_ok=True)
     backend._embedding_llm = llm
     texts = [f"sentence number {i}" for i in range(40)]
-    with caplog.at_level(logging.WARNING, logger="hushcast_worker.pipeline"):
+    with caplog.at_level(logging.WARNING, logger="hushpod_worker.pipeline"):
         emb = backend._embed_segments(texts)
     assert emb.shape == (40, 8)
     assert llm.batch_calls == 3  # 16 + 16 + 8
@@ -73,7 +73,7 @@ def test_embedding_fallback_warns_once_per_episode(backend: LocalMlBackend, capl
     llm = _FakeLlama(batch_ok=False)
     backend._embedding_llm = llm
     texts = [f"sentence number {i}" for i in range(40)]
-    with caplog.at_level(logging.DEBUG, logger="hushcast_worker.pipeline"):
+    with caplog.at_level(logging.DEBUG, logger="hushpod_worker.pipeline"):
         emb = backend._embed_segments(texts)
     assert emb.shape == (40, 8)
     assert llm.batch_calls == 3
@@ -249,7 +249,7 @@ def test_publisher_timings_decision_is_logged(backend: LocalMlBackend, monkeypat
     monkeypatch.setattr(backend, "_make_clip_transcriber", lambda pcm, lang, cancel=None: _asr_from(truth))
     reports: list = []
     pcm = np.zeros(16000, dtype=np.float32)
-    with caplog.at_level(logging.INFO, logger="hushcast_worker.pipeline"):
+    with caplog.at_level(logging.INFO, logger="hushpod_worker.pipeline"):
         ok = backend._publisher_timings_ok(truth, pcm, 900.0, "en", lambda *a: reports.append(a), None)
     assert ok
     assert any("Publisher word timings accepted" in r.getMessage() for r in caplog.records)
@@ -258,7 +258,7 @@ def test_publisher_timings_decision_is_logged(backend: LocalMlBackend, monkeypat
     shifted = [WordDto(start=w.start + 30, end=w.end + 30, text=w.text) for w in truth]
     monkeypatch.setattr(backend, "_make_clip_transcriber", lambda pcm, lang, cancel=None: _asr_from(shifted))
     caplog.clear()
-    with caplog.at_level(logging.INFO, logger="hushcast_worker.pipeline"):
+    with caplog.at_level(logging.INFO, logger="hushpod_worker.pipeline"):
         assert not backend._publisher_timings_ok(truth, pcm, 930.0, "en", lambda *a: None, None)
     assert any("rejected, using Whisper" in r.getMessage() for r in caplog.records)
 

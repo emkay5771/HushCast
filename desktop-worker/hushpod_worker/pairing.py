@@ -115,7 +115,7 @@ def print_pairing_qr(url: str, token: str) -> None:
         qr = qrcode.QRCode(border=2)
         qr.add_data(uri)
         qr.make(fit=True)
-        print("\n  Scan with your phone's Camera or HushCast Settings -> Scan QR:")
+        print("\n  Scan with your phone's Camera or HushPod Settings -> Scan QR:")
         qr.print_ascii(invert=True)
     except Exception:
         pass

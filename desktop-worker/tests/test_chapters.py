@@ -10,8 +10,8 @@ from unittest.mock import patch
 
 import numpy as np
 
-from hushcast_worker.chapters import generate_chapters_and_summary
-from hushcast_worker.models import SegmentDto
+from hushpod_worker.chapters import generate_chapters_and_summary
+from hushpod_worker.models import SegmentDto
 
 
 class ChaptersTimestampTest(unittest.TestCase):

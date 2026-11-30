@@ -2,8 +2,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from hushcast_worker.models import WordDto
-from hushcast_worker.transcript_repair import (
+from hushpod_worker.models import WordDto
+from hushpod_worker.transcript_repair import (
     find_profanity_suspect_windows,
     recover_missed_profanity,
 )
@@ -85,7 +85,7 @@ def test_silent_gap_and_hell_contraction_ignored() -> None:
 
 
 def test_scan_ctc_profanity_and_corroborated_splice() -> None:
-    from hushcast_worker.forced_align import _apply_ctc_profanity_hits, scan_ctc_profanity
+    from hushpod_worker.forced_align import _apply_ctc_profanity_hits, scan_ctc_profanity
 
     labels = ("-", "a", "i", "e", "n", "o", "u", "t", "s", "r", "m", "k", "l", "d", "g", "h", "y", "b", "p", "w", "c", "v", "j", "z", "f")
     idx = {ch: i for i, ch in enumerate(labels)}

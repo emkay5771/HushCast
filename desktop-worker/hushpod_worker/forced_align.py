@@ -12,7 +12,7 @@ import numpy as np
 
 from .models import SegmentDto, WordDto
 
-logger = logging.getLogger("hushcast_worker.forced_align")
+logger = logging.getLogger("hushpod_worker.forced_align")
 
 _ALPHA_RE = re.compile(r"[^a-z]+")
 

@@ -17,7 +17,7 @@ import numpy as np
 
 from .models import SegmentDto
 
-logger = logging.getLogger("hushcast_worker.audio")
+logger = logging.getLogger("hushpod_worker.audio")
 
 MAX_DOWNLOAD_BYTES = 1024 * 1024 * 1024  # 1 GB
 MAX_DOWNLOAD_SECONDS = 600.0

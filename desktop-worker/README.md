@@ -20,22 +20,22 @@ CMAKE_ARGS="-DGGML_METAL=on" uv pip install -e ".[ml,dev]"
 ### Download Models & Self-Test
 
 ```bash
-hushcast-worker setup
+hushpod-worker setup
 ```
 
-This downloads `ggml-base.en-q5_1.bin` and `Qwen3-Embedding-0.6B-Q8_0.gguf` into `~/.hushcast-worker/models/` (the `--profile quality` uses `ggml-large-v3-turbo-q5_0.bin` and adds `Qwen2.5-3B-Instruct-Q4_K_M.gguf` for chapters and summaries). Every file is pinned to a fixed revision and checked against its SHA-256; an interrupted download resumes, and a file that fails the check is never put in place. When `torch` is installed, setup also fetches the MMS_FA word-alignment weights. It then copies `ad_tagger.onnx`, checks `ffmpeg`/`ffprobe` and the ML imports, and writes a launchd plist (macOS) or prints a systemd unit (Linux) so the worker can start at login.
+This downloads `ggml-base.en-q5_1.bin` and `Qwen3-Embedding-0.6B-Q8_0.gguf` into `~/.hushpod-worker/models/` (the `--profile quality` uses `ggml-large-v3-turbo-q5_0.bin` and adds `Qwen2.5-3B-Instruct-Q4_K_M.gguf` for chapters and summaries). Every file is pinned to a fixed revision and checked against its SHA-256; an interrupted download resumes, and a file that fails the check is never put in place. When `torch` is installed, setup also fetches the MMS_FA word-alignment weights. It then copies `ad_tagger.onnx`, checks `ffmpeg`/`ffprobe` and the ML imports, and writes a launchd plist (macOS) or prints a systemd unit (Linux) so the worker can start at login.
 
 ### Run
 
 ```bash
-hushcast-worker
+hushpod-worker
 ```
 
 It prints your LAN URL, pairing token, and advertises `_hushpod._tcp.local.` over Bonjour/mDNS so the HushPod Android app can discover it in **Settings → HushPod → Desktop / cloud worker**.
 
-**HTTPS (optional):** `hushcast-worker --tls-cert cert.pem --tls-key key.pem` serves HTTPS and prints the certificate fingerprint to pin on the phone. Both flags are required together.
+**HTTPS (optional):** `hushpod-worker --tls-cert cert.pem --tls-key key.pem` serves HTTPS and prints the certificate fingerprint to pin on the phone. Both flags are required together.
 
-**Check a running worker:** `hushcast-worker health-check --url <worker URL>` checks `/v1/health` (status 200 and the current schema), retrying a few times. Add `--expect-deployment modal` for a Modal worker.
+**Check a running worker:** `hushpod-worker health-check --url <worker URL>` checks `/v1/health` (status 200 and the current schema), retrying a few times. Add `--expect-deployment modal` for a Modal worker.
 
 ## Running Tests
 
@@ -140,9 +140,9 @@ On your phone:
   ```
   You can also run `uv run modal secret list` to confirm `hushpod-token` is in the active environment.
 - **Cold starts (scale-to-zero):** To save credits, Modal scales the GPU container down after 30 seconds of idle time (`scaledown_window=30`). The first episode download after idle takes ~30–40 seconds while the GPU container boots and loads models from the Volume; subsequent requests while warm start in ~1–2 seconds.
-- **Auto-deploy via GitHub Actions:** Pushing changes under `desktop-worker/` to `main` automatically deploys to Modal via [`.github/workflows/deploy-modal.yml`](../.github/workflows/deploy-modal.yml) once you add **`MODAL_TOKEN_ID`** and **`MODAL_TOKEN_SECRET`** (from [Modal Settings → API Tokens](https://modal.com/settings/tokens)) to your GitHub repository's **Settings → Secrets and variables → Actions**. After deploying, the workflow runs `hushcast-worker health-check` against the deployed URL. It uses the optional **`MODAL_WORKER_URL`** secret if you set one, otherwise the URL printed by `modal deploy`; if neither is available the check is skipped with a warning.
+- **Auto-deploy via GitHub Actions:** Pushing changes under `desktop-worker/` to `main` automatically deploys to Modal via [`.github/workflows/deploy-modal.yml`](../.github/workflows/deploy-modal.yml) once you add **`MODAL_TOKEN_ID`** and **`MODAL_TOKEN_SECRET`** (from [Modal Settings → API Tokens](https://modal.com/settings/tokens)) to your GitHub repository's **Settings → Secrets and variables → Actions**. After deploying, the workflow runs `hushpod-worker health-check` against the deployed URL. It uses the optional **`MODAL_WORKER_URL`** secret if you set one, otherwise the URL printed by `modal deploy`; if neither is available the check is skipped with a warning.
 - **Updating the worker manually:** After pulling new changes (`git pull origin main`), re-run `uv run modal deploy modal_app.py` inside `desktop-worker/`.
-- **Optional LLM Chat / Summaries:** `Qwen2.5-3B-Instruct-Q4_K_M.gguf` is downloaded automatically by `setup_models`; to use a different instruct GGUF on Modal, place it in `/data/models/` inside the `hushpod-data` volume and set `HUSHCAST_CHAT_MODEL`.
+- **Optional LLM Chat / Summaries:** `Qwen2.5-3B-Instruct-Q4_K_M.gguf` is downloaded automatically by `setup_models`; to use a different instruct GGUF on Modal, place it in `/data/models/` inside the `hushpod-data` volume and set `HUSHPOD_CHAT_MODEL`.
 
 
 

@@ -21,7 +21,7 @@ import numpy as np
 
 from .models import SegmentDto
 
-logger = logging.getLogger("hushcast_worker.diarizer")
+logger = logging.getLogger("hushpod_worker.diarizer")
 
 SPEAKER_MODEL_FILENAME = "wespeaker_en_voxceleb_resnet34_LM.onnx"
 SPEAKER_MODEL_URL = (

@@ -6,14 +6,14 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hushcast_worker.asr_parakeet import (
+from hushpod_worker.asr_parakeet import (
     ParakeetTranscriber,
     is_parakeet_language,
     merge_chunk_words,
     tokens_to_words,
 )
-from hushcast_worker.models import WordDto
-from hushcast_worker.pipeline import LocalMlBackend
+from hushpod_worker.models import WordDto
+from hushpod_worker.pipeline import LocalMlBackend
 
 
 def test_parakeet_tokens_to_words_preserves_subwords_and_monotonicity() -> None:
@@ -136,8 +136,8 @@ def test_modal_asr_model_label_parakeet(monkeypatch) -> None:
 
 def test_modal_staged_sha256_skips_gpu_download(tmp_path: Path, monkeypatch) -> None:
     from tests.test_modal_app import _import_modal_app_with_stub
-    from hushcast_worker.models import DesktopAnalysisBundle, WordIndexBlobDto
-    from hushcast_worker.storage import WorkerCache
+    from hushpod_worker.models import DesktopAnalysisBundle, WordIndexBlobDto
+    from hushpod_worker.storage import WorkerCache
 
     modal_app = _import_modal_app_with_stub()
     cache = WorkerCache(tmp_path / "cache")
@@ -158,7 +158,7 @@ def test_modal_staged_sha256_skips_gpu_download(tmp_path: Path, monkeypatch) -> 
     monkeypatch.setattr(modal_app, "job_dict", jobs)
 
     # Ensure download_audio_streaming_sha256 would blow up if called!
-    import hushcast_worker.audio as audio_mod
+    import hushpod_worker.audio as audio_mod
 
     async def _fail_download(*args, **kwargs):
         raise AssertionError("GPU should not download when staged_sha256 is already on Volume")

@@ -22,7 +22,7 @@ from typing import Callable, Optional, Sequence
 from .ad_tagger import _ABBREVIATIONS
 from .models import WordDto
 
-logger = logging.getLogger("hushcast_worker.transcript_repair")
+logger = logging.getLogger("hushpod_worker.transcript_repair")
 
 PROMPT_SENTENCE = "Hello, and welcome back to the show."
 _MAX_PODCAST_TITLE_CHARS = 80

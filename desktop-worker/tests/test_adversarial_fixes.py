@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import numpy as np
 
-from hushcast_worker.ad_tagger import (
+from hushpod_worker.ad_tagger import (
     apply_ad_circuit_breakers,
     bridge_adjacent_ads,
     refine_ad_boundaries,
 )
-from hushcast_worker.asr_parakeet import merge_chunk_words
-from hushcast_worker.diarizer import _upgma_cluster
-from hushcast_worker.forced_align import _CTC_PROFANITY_PATTERNS, _apply_ctc_profanity_hits
-from hushcast_worker.models import AdSegmentDto, SegmentDto, WordDto
+from hushpod_worker.asr_parakeet import merge_chunk_words
+from hushpod_worker.diarizer import _upgma_cluster
+from hushpod_worker.forced_align import _CTC_PROFANITY_PATTERNS, _apply_ctc_profanity_hits
+from hushpod_worker.models import AdSegmentDto, SegmentDto, WordDto
 
 
 def _make_ad(start_ms: int, end_ms: int, conf: float = 0.95) -> AdSegmentDto:

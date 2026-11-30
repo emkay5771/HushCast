@@ -94,4 +94,4 @@ jobs:
             echo "::warning title=Modal smoke test skipped::No MODAL_WORKER_URL secret and no *.modal.run URL in the modal deploy output."
             exit 0
           fi
-          uv run --frozen --group deploy hushcast-worker health-check --url "$url" --expect-deployment modal --attempts 6 --delay 10
+          uv run --frozen --group deploy hushpod-worker health-check --url "$url" --expect-deployment modal --attempts 6 --delay 10

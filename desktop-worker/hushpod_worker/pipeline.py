@@ -60,7 +60,7 @@ from .models import (
     WordIndexBlobDto,
 )
 
-logger = logging.getLogger("hushcast_worker.pipeline")
+logger = logging.getLogger("hushpod_worker.pipeline")
 
 ProgressCallback = Callable[[JobState, int, str], None]
 
@@ -661,7 +661,7 @@ class LocalMlBackend:
         return self.whisper_model.name
 
     def chat_model_path(self) -> Optional[Path]:
-        env_chat = os.environ.get("HUSHCAST_CHAT_MODEL", "").strip()
+        env_chat = os.environ.get("HUSHPOD_CHAT_MODEL", "").strip()
         if env_chat:
             p = Path(env_chat).expanduser()
             if p.exists():
@@ -1222,7 +1222,7 @@ class LocalMlBackend:
             ]
             raise FileNotFoundError(
                 f"Missing models in {self.models_dir}: {', '.join(missing)}. "
-                "Run 'hushcast-worker setup' to download models."
+                "Run 'hushpod-worker setup' to download models."
             )
 
         t0 = time.monotonic()

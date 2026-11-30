@@ -2,14 +2,14 @@ import json
 import time
 from pathlib import Path
 
-from hushcast_worker.models import (
+from hushpod_worker.models import (
     PIPELINE_VERSION,
     DesktopAnalysisBundle,
     SegmentDto,
     WordDto,
     WordIndexBlobDto,
 )
-from hushcast_worker.storage import WorkerCache
+from hushpod_worker.storage import WorkerCache
 
 
 def _dummy_bundle(sha: str, ep_id: str) -> DesktopAnalysisBundle:

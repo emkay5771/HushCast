@@ -2,15 +2,15 @@ from __future__ import annotations
 
 import numpy as np
 
-from hushcast_worker.fingerprint import (
+from hushpod_worker.fingerprint import (
     SAMPLE_RATE,
     FingerprintStore,
     compute_fingerprint,
     find_repeated_segments,
     merge_fingerprint_segments,
 )
-from hushcast_worker.models import AdSegmentDto
-from hushcast_worker.storage import WorkerCache
+from hushpod_worker.models import AdSegmentDto
+from hushpod_worker.storage import WorkerCache
 
 
 def _synth_segment(duration_sec: float, seed: int) -> np.ndarray:

@@ -3,7 +3,7 @@ from __future__ import annotations
 import sys
 from types import SimpleNamespace
 
-from hushcast_worker.pipeline import (
+from hushpod_worker.pipeline import (
     _extract_whisper_words_and_segments,
     _resolve_dtw_aheads_preset,
 )
@@ -74,7 +74,7 @@ def test_extract_whisper_words_clamps_overlap_and_skips_punctuation(monkeypatch)
 
 
 def test_normalize_align_word_and_graceful_aligner() -> None:
-    from hushcast_worker.forced_align import ForcedAligner, normalize_align_word
+    from hushpod_worker.forced_align import ForcedAligner, normalize_align_word
 
     assert normalize_align_word("fucking?") == "fucking"
     assert normalize_align_word("don't") == "dont"

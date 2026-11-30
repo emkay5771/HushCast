@@ -4,13 +4,13 @@ from pathlib import Path
 import numpy as np
 import pytest
 
-from hushcast_worker.diarizer import (
+from hushpod_worker.diarizer import (
     SpeakerEmbedder,
     cluster_speaker_embeddings,
     diarize_segments,
     extract_kaldi_fbank,
 )
-from hushcast_worker.models import SegmentDto
+from hushpod_worker.models import SegmentDto
 
 
 def test_extract_kaldi_fbank_shape_and_cmn() -> None:

@@ -7,8 +7,8 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from hushcast_worker import audio
-from hushcast_worker.audio import _iter_decoded_blocks, decode_audio_streams
+from hushpod_worker import audio
+from hushpod_worker.audio import _iter_decoded_blocks, decode_audio_streams
 
 # --- block building (numpy path, no PyAV needed) ------------------------------------------------
 
