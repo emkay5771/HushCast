@@ -1,3 +1,12 @@
+# HushCast v1.0.55-hushcast
+
+## What's New
+- **Overhauled Android Live Activity**: Processing notifications now smoothly progress from `0% → 99% → Done` (fixing the `70%` freeze when early audio download finishes in parallel), display a 4-phase color-coded Android 16 `ProgressStyle` bar with milestone points, show live ETA (`~18s left`) and every stage transition, and open HushCast when tapped.
+- **~3x faster & ~60% cheaper Modal cloud processing**: Upgraded Modal ASR to native NVIDIA NeMo Parakeet TDT `v2` (`122–137x` real-time on L4/A10G) with zero-cost `MMS_FA` CTC profanity recovery (`98.4%` parity with Whisper on crosstalk) and WeSpeaker ResNet34-LM neural multi-speaker diarization (up to 10 speakers).
+- **Cleaner ad-skip boundaries & safety guards**: Added asymmetric word-gap boundary snapping, back-to-back sponsor ad bridging, and runaway auto-skip circuit breakers.
+
+---
+
 # HushCast v1.0.54-hushcast
 
 ## What's New
