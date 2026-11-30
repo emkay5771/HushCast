@@ -1,4 +1,4 @@
-package app.hushcast.automute.engine
+package app.hushpod.automute.engine
 
 import android.util.Log
 import androidx.test.ext.junit.runners.AndroidJUnit4

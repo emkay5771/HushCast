@@ -1,0 +1,26 @@
+<svg viewBox="18 18 72 72" xmlns="http://www.w3.org/2000/svg">
+  <style>
+    .bg { fill: #E6F0E8; }
+    .wi { stroke: #2E6F4E; }
+    .wo { stroke: #7DB896; }
+    .mic-fill { fill: #183524; }
+    .mic-stroke { stroke: #183524; }
+    .cut { stroke: #E6F0E8; }
+    @media (prefers-color-scheme: dark) {
+      .bg { fill: #1A2628; }
+      .wi { stroke: #A7F3D0; }
+      .wo { stroke: #5EEAD4; }
+      .mic-fill { fill: #F4FBF9; }
+      .mic-stroke { stroke: #F4FBF9; }
+      .cut { stroke: #1A2628; }
+    }
+  </style>
+  <rect class="bg" width="108" height="108"/>
+  <path class="wi" d="M36.2 41.07a22 22 0 0 0 0 25.86" fill="none" stroke-width="4.8" stroke-linecap="round"/>
+  <path class="wi" d="M71.8 41.07a22 22 0 0 1 0 25.86" fill="none" stroke-width="4.8" stroke-linecap="round"/>
+  <path class="wo" d="M30.25 34.07a31 31 0 0 0 0 39.86" fill="none" stroke-width="4.4" stroke-linecap="round"/>
+  <path class="wo" d="M77.75 34.07a31 31 0 0 1 0 39.86" fill="none" stroke-width="4.4" stroke-linecap="round"/>
+  <rect class="mic-fill" x="47" y="36" width="14" height="25" rx="7"/>
+  <path class="mic-stroke" d="M40.5 55.5a13.5 13.5 0 0 0 27 0" fill="none" stroke-width="5" stroke-linecap="round"/>
+  <path class="cut" d="M40.5 68.5L67.5 41.5" fill="none" stroke-width="6.4" stroke-linecap="round"/>
+</svg>

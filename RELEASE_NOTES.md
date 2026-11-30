@@ -1,3 +1,20 @@
+# HushPod v1.0.0
+
+> [!IMPORTANT]
+> **Migrating from HushCast (`v1.0.x-hushcast`):** HushPod `v1.0.0` moves to a new, permanent Android package ID (`app.hushpod`) and will install alongside HushCast as a fresh app. To bring your subscriptions, Up Next queue, playback positions, transcripts, and custom filter rules over:
+> 1. In **HushCast**, open **Settings → Database and Backup → Export**.
+> 2. Install **HushPod v1.0.0** and complete or skip the setup wizard.
+> 3. Open **Settings → Database and Backup → Import** and select your exported backup file.
+> 4. *(If using a paired Desktop/Modal worker)* Re-scan your worker's QR code or paste your access token (tokens are intentionally excluded from backups).
+
+## What's New
+- **Welcome to HushPod (`app.hushpod`)**: Renamed from HushCast with a new adaptive Material You icon, updated website ([hushpod.app](https://hushpod.app)), and clean internal package structure.
+- **First-launch Setup Wizard (OOBE)**: Guided onboarding in 6 languages (`en`, `de`, `es`, `fr`, `it`, `tr`) for choosing On-Device AI or a self-hosted Desktop/Modal worker, downloading models in the background over Wi-Fi, picking content filter presets, and subscribing to starter shows.
+- **Google Play Store readiness**: Split `play` / `foss` flavors, 16 KB ELF page-size alignment across all native libraries (including `whisper.cpp`, `llama.cpp` `i8mm`/`dotprod`, and `onnxruntime-android 1.22.0`), and full crash symbolication (`mapping.txt` + native debug symbols).
+- **Includes all `v1.0.58` improvements**: Streaming RSS parsing, Nextcloud/gPodder sync URL fixes, search clear button, on-device auto-chapters, on-device ad post-processing parity, ARM `i8mm` speedups, and Android 16 Live Activity notifications.
+
+---
+
 # HushCast v1.0.58-hushcast
 
 ## Fixes

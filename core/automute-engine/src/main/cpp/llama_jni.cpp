@@ -1,4 +1,4 @@
-// Text embeddings with llama.cpp for app.hushcast.automute.engine.Embedder.
+// Text embeddings with llama.cpp for app.hushpod.automute.engine.Embedder.
 #include <jni.h>
 
 #include <algorithm>
@@ -31,7 +31,7 @@ void quiet_log(ggml_log_level level, const char * text, void *) {
 }  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_app_hushcast_automute_nativebridge_LlamaJni_load(JNIEnv * env, jclass, jstring jpath, jint threads) {
+Java_app_hushpod_automute_nativebridge_LlamaJni_load(JNIEnv * env, jclass, jstring jpath, jint threads) {
     static bool started = false;
     if (!started) {
         llama_log_set(quiet_log, nullptr);
@@ -76,13 +76,13 @@ Java_app_hushcast_automute_nativebridge_LlamaJni_load(JNIEnv * env, jclass, jstr
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_app_hushcast_automute_nativebridge_LlamaJni_dim(JNIEnv *, jclass, jlong h) {
+Java_app_hushpod_automute_nativebridge_LlamaJni_dim(JNIEnv *, jclass, jlong h) {
     auto * e = reinterpret_cast<Embedder *>(h);
     return e ? e->dim : 0;
 }
 
 extern "C" JNIEXPORT jfloatArray JNICALL
-Java_app_hushcast_automute_nativebridge_LlamaJni_embed(JNIEnv * env, jclass, jlong h, jobjectArray texts) {
+Java_app_hushpod_automute_nativebridge_LlamaJni_embed(JNIEnv * env, jclass, jlong h, jobjectArray texts) {
     auto * e = reinterpret_cast<Embedder *>(h);
     if (!e || !e->ctx || !e->model || e->dim <= 0) {
         fail(env, "embedder not initialized");
@@ -163,7 +163,7 @@ Java_app_hushcast_automute_nativebridge_LlamaJni_embed(JNIEnv * env, jclass, jlo
 
 // S11: the analyzer lowers the thread count between batches (heat, or playback started).
 extern "C" JNIEXPORT void JNICALL
-Java_app_hushcast_automute_nativebridge_LlamaJni_setThreads(JNIEnv *, jclass, jlong h, jint threads) {
+Java_app_hushpod_automute_nativebridge_LlamaJni_setThreads(JNIEnv *, jclass, jlong h, jint threads) {
     auto * e = reinterpret_cast<Embedder *>(h);
     if (!e || !e->ctx) return;
     const int n = std::max(1, (int) threads);
@@ -171,7 +171,7 @@ Java_app_hushcast_automute_nativebridge_LlamaJni_setThreads(JNIEnv *, jclass, jl
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_app_hushcast_automute_nativebridge_LlamaJni_free(JNIEnv *, jclass, jlong h) {
+Java_app_hushpod_automute_nativebridge_LlamaJni_free(JNIEnv *, jclass, jlong h) {
     auto * e = reinterpret_cast<Embedder *>(h);
     if (!e) return;
     llama_free(e->ctx);

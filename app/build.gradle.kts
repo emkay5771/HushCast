@@ -8,7 +8,7 @@ plugins {
 }
 
 android {
-    namespace = "app.podiumpodcasts.podium"
+    namespace = "app.hushpod"
     compileSdk {
         version = release(37)
     }

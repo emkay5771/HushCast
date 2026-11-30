@@ -2,7 +2,7 @@
 -renamesourcefileattribute SourceFile
 
 # Keep JNI callback classes invoked from native whisper.cpp / llama.cpp
--keep class app.hushcast.automute.nativebridge.** { *; }
+-keep class app.hushpod.automute.nativebridge.** { *; }
 
 # Keep kotlinx.serialization serializers
 -keepattributes *Annotation*, InnerClasses
@@ -21,4 +21,4 @@
 # Keep Google Play Billing Library
 -keep class com.android.billingclient.** { *; }
 -dontwarn com.android.billingclient.**
--keep class app.podiumpodcasts.podium.billing.** { *; }
+-keep class app.hushpod.billing.** { *; }

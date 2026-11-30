@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>Privacy Policy — HushPod</title>
+  <link rel="icon" type="image/svg+xml" href="../icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400..800&display=swap">
+  <style>
+    :root {
+      color-scheme: light dark;
+      --surface: light-dark(#f7faf7, #0e1415);
+      --surface-container: light-dark(#e6f0e8, #1a2628);
+      --surface-card: light-dark(#ffffff, #152022);
+      --on-surface: light-dark(#183524, #e8f4f1);
+      --on-surface-variant: light-dark(#486152, #9db3b5);
+      --outline-variant: light-dark(#d2e2d6, #253639);
+      --primary: light-dark(#2e6f4e, #5eead4);
+      --primary-container: light-dark(#d2e8d9, #143d3a);
+      --on-primary-container: light-dark(#122d1e, #cef4eb);
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--surface);
+      color: var(--on-surface);
+      font-family: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+      font-size: 1rem;
+      line-height: 1.65;
+      overflow-wrap: break-word;
+    }
+    a { color: var(--primary); text-underline-offset: 3px; }
+    .wrap { width: min(100% - 2rem, 48rem); margin-inline: auto; padding-block: 2.5rem 4rem; }
+    .top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-block-end: 2.5rem; }
+    .brand { display: inline-flex; align-items: center; gap: 0.6rem; text-decoration: none; color: inherit; font-weight: 800; font-size: 1.05rem; }
+    .brand img { width: 32px; height: 32px; border-radius: 9px; display: block; }
+    .back { text-decoration: none; font-weight: 600; font-size: 0.9rem; }
+    h1 { margin: 0 0 0.5rem; font-size: clamp(1.85rem, 1.4rem + 1.5vw, 2.6rem); letter-spacing: -0.03em; text-wrap: balance; }
+    .meta { color: var(--on-surface-variant); font-size: 0.9rem; margin-block-end: 2rem; }
+    .callout { background: var(--primary-container); color: var(--on-primary-container); padding: 1.15rem 1.35rem; border-radius: 1.25rem; margin-block-end: 2rem; font-weight: 500; }
+    h2 { margin: 2rem 0 0.6rem; font-size: 1.25rem; letter-spacing: -0.02em; }
+    p, li { color: var(--on-surface-variant); max-inline-size: 66ch; text-wrap: pretty; }
+    ul { padding-inline-start: 1.25rem; display: flex; flex-direction: column; gap: 0.45rem; }
+    footer { margin-block-start: 3.5rem; padding-block-start: 1.5rem; border-block-start: 1px solid var(--outline-variant); font-size: 0.875rem; color: var(--on-surface-variant); display: flex; flex-wrap: wrap; gap: 1rem; justify-content: space-between; }
+    footer nav { display: flex; flex-wrap: wrap; gap: 1rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="top">
+      <a class="brand" href="../"><img src="../icon.svg" alt="">HushPod</a>
+      <a class="back" href="../">← Back to home</a>
+    </header>
+
+    <main>
+      <h1>Privacy Policy</h1>
+      <p class="meta">Effective November 30, 2026 · Applies to the HushPod Android app and hushpod.app</p>
+
+      <div class="callout">
+        HushPod is built to be privacy-first. In On-Device AI mode, no podcast audio, transcripts, subscriptions, or listening history ever leave your phone.
+      </div>
+
+      <h2>1. Data We Collect</h2>
+      <p>HushPod does not require an account, does not include third-party advertising SDKs, and does not collect analytics, telemetry, or crash tracking data on our servers.</p>
+
+      <h2>2. Network Requests Made by the App</h2>
+      <ul>
+        <li><strong>Podcast publishers:</strong> When you subscribe to or play a show, HushPod connects directly to the podcast’s RSS feed and media host to fetch episode metadata, artwork, and audio.</li>
+        <li><strong>Podcast search:</strong> When you search for shows, HushPod queries Podcast Index and/or the Apple Podcasts directory (Apple search can be disabled in Settings).</li>
+        <li><strong>On-device AI model downloads:</strong> When you download local AI models over Wi-Fi, HushPod fetches the model files directly from their public hosting repositories.</li>
+        <li><strong>Optional self-hosted companion worker:</strong> If you choose to pair your own computer or private server via QR code, HushPod sends episode audio URLs, titles, and your access token strictly to the server address you configure.</li>
+      </ul>
+
+      <h2>3. Data Stored on Your Device</h2>
+      <p>Your subscriptions, playback progress, custom filter words, and analysis results are stored locally on your Android device. You can export, back up, or delete this data at any time in Settings.</p>
+
+      <h2>4. Open Source &amp; Verification</h2>
+      <p>HushPod is open-source software licensed under GPL-3.0. Anyone can inspect the network behavior and source code at <a href="https://github.com/emkay5771/HushCast">github.com/emkay5771/HushCast</a>.</p>
+
+      <h2>5. Contact</h2>
+      <p>Questions about privacy? Email <a href="mailto:support@hushpod.app">support@hushpod.app</a>.</p>
+    </main>
+
+    <footer>
+      <span>© 2026 HushPod</span>
+      <nav>
+        <a href="../privacy">Privacy</a>
+        <a href="../terms">Terms</a>
+        <a href="../data-safety">Data Safety</a>
+      </nav>
+    </footer>
+  </div>
+</body>
+</html>

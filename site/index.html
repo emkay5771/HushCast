@@ -1,0 +1,1809 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>HushPod — Clean, Ad-Free Podcast Listening for Android</title>
+  <meta name="description" content="HushPod is a privacy-first, open-source Android podcast player that automatically mutes unwanted words and skips sponsor reads using free on-device AI.">
+  <meta property="og:title" content="HushPod — Podcasts, without the ads or swearing">
+  <meta property="og:description" content="Automatically mute unwanted words and skip sponsor reads with private, free on-device AI for Android.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://hushpod.app/">
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:ital,wght@0,400..800;1,400..800&family=JetBrains+Mono:wght@500;600&display=swap">
+  <style>
+    :root {
+      color-scheme: light dark;
+
+      /* Material 3 Expressive tonal palette: B3 (Eucalyptus Sage) in light, B5 (Charcoal Teal & Seafoam) in dark */
+      --surface: light-dark(#f7faf7, #0e1415);
+      --surface-dim: light-dark(#edf3ee, #090e0f);
+      --surface-container-low: light-dark(#eff5f0, #141d1f);
+      --surface-container: light-dark(#e6f0e8, #1a2628);
+      --surface-container-high: light-dark(#dae8dd, #223235);
+      --surface-card: light-dark(#ffffff, #152022);
+
+      --on-surface: light-dark(#183524, #e8f4f1);
+      --on-surface-variant: light-dark(#486152, #9db3b5);
+      --outline: light-dark(#b4cbb9, #364a4d);
+      --outline-variant: light-dark(#d2e2d6, #253639);
+
+      --primary: light-dark(#2e6f4e, #5eead4);
+      --primary-hover: light-dark(#24593e, #99f6e4);
+      --on-primary: light-dark(#ffffff, #082422);
+      --primary-container: light-dark(#d2e8d9, #143d3a);
+      --on-primary-container: light-dark(#122d1e, #cef4eb);
+
+      --tertiary-container: light-dark(#dceee1, #1c4438);
+      --on-tertiary-container: light-dark(#183524, #a7f3d0);
+
+      --warn-container: light-dark(#ffe2df, #4a1f1d);
+      --on-warn-container: light-dark(#8c1d18, #ffb4ac);
+      --promo-container: light-dark(#ffefc7, #423212);
+      --on-promo-container: light-dark(#6d4600, #ffd480);
+
+      --font-sans: "Plus Jakarta Sans", "Google Sans", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", monospace;
+
+      --r-outer: 1.75rem;
+      --r-inner: 0.45rem;
+      --r-pill: 999px;
+      --container: 72rem;
+    }
+
+    *, *::before, *::after { box-sizing: border-box; }
+
+    html { scroll-behavior: smooth; }
+    @media (prefers-reduced-motion: reduce) {
+      html { scroll-behavior: auto; }
+    }
+
+    body {
+      margin: 0;
+      background: var(--surface);
+      color: var(--on-surface);
+      font-family: var(--font-sans);
+      font-size: 1rem;
+      line-height: 1.6;
+      text-align: start;
+      -webkit-font-smoothing: antialiased;
+      overflow-wrap: break-word;
+    }
+
+    a { color: inherit; }
+
+    a:focus-visible,
+    button:focus-visible,
+    summary:focus-visible {
+      outline: 2.5px solid var(--primary);
+      outline-offset: 3px;
+      border-radius: 6px;
+    }
+
+    .skip-link {
+      position: absolute;
+      inset-block-start: -100%;
+      inset-inline-start: 1rem;
+      z-index: 100;
+      background: var(--primary);
+      color: var(--on-primary);
+      padding: 0.65rem 1.1rem;
+      border-radius: var(--r-pill);
+      font-weight: 700;
+      text-decoration: none;
+    }
+    .skip-link:focus { inset-block-start: 1rem; }
+
+    .wrap {
+      width: min(100% - 2rem, var(--container));
+      margin-inline: auto;
+    }
+
+    /* Floating M3E Pill Nav */
+    .nav-shell {
+      position: sticky;
+      inset-block-start: 0.75rem;
+      z-index: 50;
+      padding-inline: 1rem;
+      pointer-events: none;
+    }
+
+    .nav-bar {
+      pointer-events: auto;
+      width: min(100%, var(--container));
+      margin-inline: auto;
+      background: color-mix(in srgb, var(--surface-container-low) 86%, transparent);
+      backdrop-filter: blur(18px);
+      border: 1px solid var(--outline-variant);
+      border-radius: var(--r-pill);
+      padding: 0.5rem 0.65rem 0.5rem 0.75rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.65rem;
+      text-decoration: none;
+      font-weight: 800;
+      font-size: 1.125rem;
+      letter-spacing: -0.025em;
+    }
+
+    .app-icon {
+      inline-size: 2.35rem;
+      block-size: 2.35rem;
+      border-radius: 0.72rem;
+      overflow: hidden;
+      display: block;
+      flex-shrink: 0;
+      box-shadow: 0 2px 8px rgb(10 24 26 / 0.2);
+    }
+
+    .app-icon img,
+    .show-art img {
+      inline-size: 100%;
+      block-size: 100%;
+      object-fit: cover;
+      display: block;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 0.25rem;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      flex-wrap: wrap;
+    }
+
+    .nav-links a:not(.btn) {
+      display: inline-flex;
+      align-items: center;
+      min-block-size: 2.375rem;
+      padding: 0.35rem 0.9rem;
+      border-radius: var(--r-pill);
+      text-decoration: none;
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--on-surface-variant);
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .nav-links a:not(.btn):hover {
+      background: var(--surface-container-high);
+      color: var(--on-surface);
+    }
+
+    @media (max-width: 46rem) {
+      .nav-bar {
+        flex-wrap: nowrap;
+        padding: 0.45rem 0.55rem 0.45rem 0.65rem;
+      }
+      .nav-links .nav-hide-sm {
+        display: none;
+      }
+      .nav-links {
+        flex-wrap: nowrap;
+        gap: 0.25rem;
+      }
+    }
+
+    /* M3E Buttons */
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 0.5rem;
+      min-block-size: 3rem;
+      padding: 0.7rem 1.4rem;
+      border-radius: var(--r-pill);
+      font-family: inherit;
+      font-size: 0.9375rem;
+      font-weight: 700;
+      text-decoration: none;
+      border: 1.5px solid transparent;
+      cursor: pointer;
+      transition: background-color 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+    }
+
+    .btn:active { transform: scale(0.98); }
+
+    .btn-filled {
+      background: var(--primary);
+      color: var(--on-primary);
+    }
+    .btn-filled:hover { background: var(--primary-hover); }
+
+    .btn-tonal {
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+    }
+    .btn-tonal:hover {
+      background: color-mix(in srgb, var(--primary-container) 82%, var(--primary));
+    }
+
+    .btn-outlined {
+      background: transparent;
+      color: var(--on-surface);
+      border-color: var(--outline);
+    }
+    .btn-outlined:hover {
+      background: var(--surface-container);
+      border-color: var(--primary);
+    }
+
+    .btn-sm {
+      min-block-size: 2.375rem;
+      padding: 0.4rem 1.05rem;
+      font-size: 0.875rem;
+    }
+
+    /* Hero */
+    .hero {
+      position: relative;
+      padding-block: clamp(2.5rem, 6vw, 4.75rem) clamp(2.75rem, 5vw, 4.5rem);
+      overflow: clip;
+    }
+
+    .hero::before {
+      content: "";
+      position: absolute;
+      inset-block-start: -10rem;
+      inset-inline-start: 50%;
+      transform: translateX(-50%);
+      inline-size: min(62rem, 100vw);
+      block-size: 30rem;
+      background: radial-gradient(ellipse at center, color-mix(in srgb, var(--primary) 14%, transparent), transparent 68%);
+      pointer-events: none;
+      z-index: -1;
+    }
+
+    .hero-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.04fr) minmax(0, 0.96fr);
+      gap: clamp(2rem, 5vw, 4rem);
+      align-items: center;
+    }
+
+    @media (max-width: 58rem) {
+      .hero-grid { grid-template-columns: 1fr; }
+    }
+
+    .hero-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.5rem;
+      padding: 0.35rem 0.9rem;
+      border-radius: var(--r-pill);
+      background: var(--tertiary-container);
+      color: var(--on-tertiary-container);
+      font-size: 0.8125rem;
+      font-weight: 700;
+      margin-block-end: 1.25rem;
+    }
+
+    .live-dot {
+      inline-size: 0.5rem;
+      block-size: 0.5rem;
+      border-radius: 50%;
+      background: var(--primary);
+    }
+
+    h1 {
+      margin: 0 0 1rem;
+      font-size: clamp(2.15rem, 1.35rem + 3.1vw, 4.1rem);
+      line-height: 1.15;
+      letter-spacing: -0.035em;
+      font-weight: 800;
+      text-wrap: balance;
+    }
+
+    .hero-pill {
+      display: inline-grid;
+      place-items: center;
+      vertical-align: baseline;
+      line-height: 1.15;
+      padding: 0.04em 0.28em 0.14em;
+      border-radius: 0.34em;
+      transition: background-color 0.25s ease, color 0.25s ease, transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    /* Raw / unfiltered states match the waveform alert markers */
+    .hero-promo {
+      background: light-dark(#fef3c7, #4a3208);
+      color: light-dark(#b45309, #fcd34d);
+    }
+
+    .hero-word {
+      background: light-dark(#ffe4e6, #4c1722);
+      color: light-dark(#be123c, #fda4af);
+    }
+
+    /* Filtered states both unify into HushPod's sage (light) / seafoam (dark) */
+    .hero-promo.is-filtered,
+    .hero-word.is-filtered {
+      background: light-dark(#cde8d5, #134e4a);
+      color: light-dark(#18472e, #5eead4);
+    }
+
+    .hero-promo.is-filtered {
+      text-decoration: line-through;
+      text-decoration-thickness: 0.09em;
+    }
+
+    /* Zero-layout-shift cross-fade for swearing <-> @#!%&* */
+    .swap-slot {
+      grid-area: 1 / 1;
+      transition: opacity 0.22s ease;
+    }
+
+    .hero-word .slot-raw { opacity: 1; }
+    .hero-word .slot-muted { opacity: 0; }
+    .hero-word.is-filtered .slot-raw { opacity: 0; }
+    .hero-word.is-filtered .slot-muted { opacity: 1; }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .swap-slot { transition: opacity 0.22s ease, transform 0.22s ease; }
+      .hero-word .slot-raw { transform: translateY(0); }
+      .hero-word .slot-muted { transform: translateY(0.18em); }
+      .hero-word.is-filtered .slot-raw { transform: translateY(-0.18em); }
+      .hero-word.is-filtered .slot-muted { transform: translateY(0); }
+      .hero-pill.is-pulse {
+        transform: scale(1.05);
+        box-shadow: 0 0 0 3px color-mix(in srgb, var(--primary) 45%, transparent);
+      }
+    }
+
+    .hero-lede {
+      margin: 0 0 1.75rem;
+      font-size: clamp(1.05rem, 0.98rem + 0.3vw, 1.1875rem);
+      color: var(--on-surface-variant);
+      max-inline-size: 52ch;
+      text-wrap: pretty;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+      margin-block-end: 1.5rem;
+    }
+
+    .hero-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .hero-chips li {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      padding: 0.35rem 0.8rem;
+      border-radius: var(--r-pill);
+      background: var(--surface-container);
+      color: var(--on-surface-variant);
+      font-size: 0.8125rem;
+      font-weight: 600;
+    }
+
+    /* Interactive M3E Phone Player */
+    .phone-frame {
+      background: var(--surface-container-low);
+      border: 1.5px solid var(--outline-variant);
+      border-radius: 2.25rem;
+      padding: 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+      box-shadow: 0 24px 60px -24px rgb(10 28 28 / 0.25);
+    }
+
+    .phone-topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-inline: 0.35rem;
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: var(--on-surface-variant);
+    }
+
+    .status-banner {
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+      border-radius: 1.35rem;
+      padding: 0.95rem 1.1rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .status-banner-left {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .show-art {
+      inline-size: 2.85rem;
+      block-size: 2.85rem;
+      border-radius: 0.9rem;
+      overflow: hidden;
+      flex-shrink: 0;
+      box-shadow: 0 4px 12px rgb(10 24 26 / 0.24);
+    }
+
+    .show-title { font-weight: 800; font-size: 0.95rem; line-height: 1.2; }
+    .show-meta { font-size: 0.78rem; opacity: 0.82; }
+
+    .reclaimed-pill {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 600;
+      padding: 0.3rem 0.7rem;
+      border-radius: var(--r-pill);
+      background: var(--tertiary-container);
+      color: var(--on-tertiary-container);
+    }
+
+    .scrubber-card {
+      background: var(--surface-card);
+      border-radius: 1.35rem;
+      padding: 1rem 1.1rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+    }
+
+    .player-row {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .play-btn {
+      inline-size: 2.5rem;
+      block-size: 2.5rem;
+      border-radius: 50%;
+      border: 0;
+      background: var(--primary);
+      color: var(--on-primary);
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+      transition: transform 0.15s ease, background-color 0.15s ease;
+    }
+    .play-btn:hover { background: var(--primary-hover); }
+    .play-btn:active { transform: scale(0.94); }
+
+    .wave-track {
+      flex: 1;
+      min-inline-size: 0;
+      display: grid;
+      grid-template-columns: repeat(32, minmax(0, 1fr));
+      align-items: center;
+      gap: 2px;
+      block-size: 2.75rem;
+    }
+
+    @media (max-width: 36rem) {
+      .phone-frame {
+        padding: 0.95rem;
+        border-radius: 1.65rem;
+      }
+      .scrubber-card {
+        padding: 0.85rem 0.9rem;
+      }
+      .status-banner {
+        padding: 0.85rem 0.95rem;
+      }
+      .m3-seg {
+        flex: 1 1 100%;
+        border-radius: var(--r-pill) !important;
+      }
+      .m3-group {
+        gap: 0.4rem;
+      }
+    }
+
+    .wbar {
+      border-radius: 99px;
+      background: color-mix(in srgb, var(--on-surface) 18%, transparent);
+      transition: transform 0.2s ease, opacity 0.2s ease, background-color 0.2s ease;
+    }
+
+    .wbar.is-played { background: var(--primary); }
+    .wbar.is-word { background: var(--on-warn-container); }
+    .wbar.is-promo { background: var(--on-promo-container); }
+    .wbar.is-active { transform: scaleY(1.18); }
+
+    .phone-frame[data-word-filter="true"] .wbar.is-word { opacity: 0.16; transform: scaleY(0.16); }
+    .phone-frame[data-skip-promos="true"] .wbar.is-promo { opacity: 0.14; transform: scaleY(0.14); }
+
+    .live-caption {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--on-surface-variant);
+    }
+
+    .transcript {
+      font-size: 0.9rem;
+      line-height: 1.62;
+      color: var(--on-surface);
+      margin: 0;
+    }
+
+    .seg-word, .seg-promo {
+      padding: 0.08em 0.42em;
+      border-radius: 0.45rem;
+      font-weight: 700;
+      transition: background-color 0.18s ease, color 0.18s ease, opacity 0.18s ease, box-shadow 0.18s ease;
+    }
+
+    .seg-word { background: var(--warn-container); color: var(--on-warn-container); }
+    .seg-promo { background: var(--promo-container); color: var(--on-promo-container); }
+
+    .seg-word.is-now, .seg-promo.is-now {
+      box-shadow: 0 0 0 2px var(--primary);
+    }
+
+    .phone-frame[data-word-filter="true"] .seg-word {
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+      font-family: var(--font-mono);
+      font-size: 0.86em;
+    }
+
+    .phone-frame[data-skip-promos="true"] .seg-promo {
+      background: transparent;
+      color: var(--on-surface-variant);
+      text-decoration: line-through;
+      opacity: 0.5;
+    }
+
+    /* M3E Connected Button Group */
+    .m3-group {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 3px;
+    }
+
+    .m3-seg {
+      flex: 1 1 auto;
+      min-block-size: 2.35rem;
+      padding: 0.35rem 0.65rem;
+      border: 0;
+      border-radius: 0.55rem;
+      background: var(--surface-container);
+      color: var(--on-surface-variant);
+      font-family: inherit;
+      font-size: 0.8rem;
+      font-weight: 700;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease, border-radius 0.15s ease;
+    }
+
+    .m3-seg:first-child { border-start-start-radius: var(--r-pill); border-end-start-radius: var(--r-pill); }
+    .m3-seg:last-child { border-start-end-radius: var(--r-pill); border-end-end-radius: var(--r-pill); }
+
+    .m3-seg[aria-pressed="true"] {
+      background: var(--primary);
+      color: var(--on-primary);
+      border-radius: var(--r-pill);
+    }
+
+    .control-row { display: flex; flex-direction: column; gap: 0.4rem; }
+    .control-caption {
+      font-size: 0.72rem;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--on-surface-variant);
+      padding-inline-start: 0.25rem;
+    }
+
+    /* Sections */
+    .section { padding-block: clamp(3rem, 6vw, 5.25rem); }
+    .section-tinted {
+      background: var(--surface-container-low);
+      border-block: 1px solid var(--outline-variant);
+    }
+
+    .section-head {
+      max-inline-size: 42rem;
+      margin-block-end: clamp(1.75rem, 3.5vw, 2.75rem);
+    }
+
+    .section-kicker {
+      font-size: 0.8125rem;
+      font-weight: 800;
+      color: var(--primary);
+      margin-block-end: 0.4rem;
+    }
+
+    h2 {
+      margin: 0 0 0.65rem;
+      font-size: clamp(1.75rem, 1.25rem + 1.8vw, 2.7rem);
+      line-height: 1.1;
+      letter-spacing: -0.03em;
+      font-weight: 800;
+      text-wrap: balance;
+    }
+
+    .section-lede {
+      margin: 0;
+      color: var(--on-surface-variant);
+      font-size: 1.03rem;
+      max-inline-size: 60ch;
+      text-wrap: pretty;
+    }
+
+    /* Everyday Scenarios (3 cards) */
+    .scenarios {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 17.5rem), 1fr));
+      gap: 1rem;
+    }
+
+    .scenario-card {
+      background: var(--surface-card);
+      border: 1px solid var(--outline-variant);
+      border-radius: var(--r-outer);
+      padding: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+      transition: border-color 0.18s ease, transform 0.18s ease;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .scenario-card:hover {
+        border-color: var(--primary);
+        transform: translateY(-2px);
+      }
+    }
+
+    .scenario-tag {
+      align-self: flex-start;
+      font-size: 0.75rem;
+      font-weight: 700;
+      padding: 0.22rem 0.7rem;
+      border-radius: var(--r-pill);
+      background: var(--tertiary-container);
+      color: var(--on-tertiary-container);
+      margin-block-end: 0.25rem;
+    }
+
+    .scenario-card h3 { margin: 0; font-size: 1.1rem; font-weight: 800; letter-spacing: -0.015em; }
+    .scenario-card p { margin: 0; font-size: 0.93rem; color: var(--on-surface-variant); text-wrap: pretty; }
+
+    /* M3E Grouped List Layout */
+    .m3-columns {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));
+      gap: 1.25rem;
+      align-items: start;
+    }
+
+    .m3-group-title {
+      font-size: 0.85rem;
+      font-weight: 800;
+      color: var(--primary);
+      padding-inline-start: 0.5rem;
+      margin: 0 0 0.65rem;
+    }
+
+    .m3-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .m3-item {
+      background: var(--surface-container);
+      border-radius: var(--r-inner);
+      padding: 1.2rem 1.3rem;
+      display: flex;
+      align-items: flex-start;
+      gap: 1rem;
+      transition: background-color 0.15s ease;
+    }
+
+    .m3-item:hover { background: var(--surface-container-high); }
+
+    .m3-item:first-child {
+      border-start-start-radius: var(--r-outer);
+      border-start-end-radius: var(--r-outer);
+    }
+
+    .m3-item:last-child {
+      border-end-start-radius: var(--r-outer);
+      border-end-end-radius: var(--r-outer);
+    }
+
+    .m3-item.is-featured {
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+    }
+
+    .m3-item.is-featured:hover {
+      background: color-mix(in srgb, var(--primary-container) 90%, var(--primary));
+    }
+
+    .m3-item.is-featured p {
+      color: color-mix(in srgb, var(--on-primary-container) 82%, transparent);
+    }
+
+    .m3-icon {
+      inline-size: 2.5rem;
+      block-size: 2.5rem;
+      border-radius: 0.9rem;
+      background: var(--surface-card);
+      color: var(--primary);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .m3-item.is-featured .m3-icon {
+      background: var(--tertiary-container);
+      color: var(--on-tertiary-container);
+    }
+
+    .m3-item h3 {
+      margin: 0 0 0.25rem;
+      font-size: 1.03rem;
+      font-weight: 800;
+      letter-spacing: -0.015em;
+    }
+
+    .m3-item p {
+      margin: 0;
+      font-size: 0.915rem;
+      color: var(--on-surface-variant);
+      text-wrap: pretty;
+    }
+
+    /* App Screenshots Gallery */
+    .shots-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+      gap: 1.5rem;
+    }
+
+    .shot-card {
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      align-items: center;
+      text-align: center;
+    }
+
+    .shot-frame {
+      width: min(100%, 18.5rem);
+      border-radius: 1.75rem;
+      overflow: hidden;
+      border: 2px solid var(--outline-variant);
+      background: #14171f;
+      box-shadow: 0 20px 44px -20px rgb(10 24 26 / 0.35);
+      transition: transform 0.2s ease, border-color 0.2s ease;
+    }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .shot-frame:hover {
+        transform: translateY(-3px);
+        border-color: var(--primary);
+      }
+    }
+
+    .shot-frame img {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+
+    .shot-card figcaption {
+      font-size: 0.9rem;
+      font-weight: 600;
+      color: var(--on-surface-variant);
+      max-inline-size: 28ch;
+      text-wrap: balance;
+    }
+
+    /* Privacy / Processing Modes Comparison */
+    .modes-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+      gap: 1.25rem;
+    }
+
+    .mode-card {
+      background: var(--surface-card);
+      border: 1.5px solid var(--outline-variant);
+      border-radius: var(--r-outer);
+      padding: 1.65rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+
+    .mode-card.is-primary {
+      border-color: var(--primary);
+      background: color-mix(in srgb, var(--primary-container) 28%, var(--surface-card));
+    }
+
+    .mode-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.75rem;
+      flex-wrap: wrap;
+    }
+
+    .mode-head h3 { margin: 0; font-size: 1.2rem; font-weight: 800; }
+
+    .price-pill {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 0.25rem 0.7rem;
+      border-radius: var(--r-pill);
+      background: var(--tertiary-container);
+      color: var(--on-tertiary-container);
+    }
+
+    .check-list {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.55rem;
+      font-size: 0.93rem;
+      color: var(--on-surface-variant);
+    }
+
+    .check-list li {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.55rem;
+    }
+
+    .check-list svg {
+      color: var(--primary);
+      flex-shrink: 0;
+      margin-block-start: 0.2rem;
+    }
+
+    /* Scroll-driven reveal (progressive enhancement, compositor-only) */
+    @media (prefers-reduced-motion: no-preference) {
+      @supports ((animation-timeline: view()) and (animation-range: entry)) {
+        @keyframes m3-reveal {
+          from { opacity: 0; transform: translateY(1rem); }
+          to { opacity: 1; transform: translateY(0); }
+        }
+        .reveal {
+          animation: m3-reveal auto linear backwards;
+          animation-timeline: view();
+          animation-range: entry 0% entry 75%;
+        }
+      }
+    }
+
+    /* Steps */
+    .steps {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(min(100%, 15.5rem), 1fr));
+      gap: 1rem;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+      counter-reset: step;
+    }
+
+    .steps li {
+      counter-increment: step;
+      background: var(--surface-card);
+      border: 1px solid var(--outline-variant);
+      border-radius: var(--r-outer);
+      padding: 1.5rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+    }
+
+    .steps li::before {
+      content: "Step " counter(step);
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: var(--on-tertiary-container);
+      background: var(--tertiary-container);
+      align-self: flex-start;
+      padding: 0.22rem 0.65rem;
+      border-radius: var(--r-pill);
+      margin-block-end: 0.3rem;
+    }
+
+    .steps h3 { margin: 0; font-size: 1.0625rem; font-weight: 800; }
+    .steps p { margin: 0; font-size: 0.93rem; color: var(--on-surface-variant); text-wrap: pretty; }
+
+    /* FAQ Accordion (M3E grouped stack + native details/summary) */
+    .faq-wrap { max-inline-size: 48rem; }
+
+    .accordion {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .accordion details {
+      background: var(--surface-container);
+      border-radius: var(--r-inner);
+      padding-inline: 1.35rem;
+    }
+
+    .accordion details:first-child {
+      border-start-start-radius: var(--r-outer);
+      border-start-end-radius: var(--r-outer);
+    }
+
+    .accordion details:last-child {
+      border-end-start-radius: var(--r-outer);
+      border-end-end-radius: var(--r-outer);
+    }
+
+    .accordion summary {
+      list-style: none;
+      display: flex;
+      align-items: center;
+      gap: 0.75ch;
+      padding-block: 1.15rem;
+      font-weight: 700;
+      font-size: 1rem;
+      cursor: pointer;
+    }
+
+    .accordion summary::-webkit-details-marker { display: none; }
+
+    .accordion summary::before {
+      content: "";
+      inline-size: 1.1em;
+      block-size: 1.1em;
+      flex-shrink: 0;
+      background-color: var(--primary);
+      mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") no-repeat center / contain;
+      rotate: -90deg;
+    }
+
+    .accordion details[open] > summary::before { rotate: 0deg; }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .accordion summary::before { transition: rotate 0.2s ease; }
+    }
+
+    .accordion details::details-content {
+      interpolate-size: allow-keywords;
+      overflow: clip;
+      contain: layout;
+    }
+
+    .accordion details:not([open])::details-content { block-size: 0; }
+
+    @media (prefers-reduced-motion: no-preference) {
+      .accordion details::details-content {
+        transition: block-size, content-visibility, display;
+        transition-duration: 0.28s;
+        transition-timing-function: ease-in-out;
+        transition-behavior: allow-discrete;
+      }
+    }
+
+    .faq-body {
+      padding-block-end: 1.2rem;
+      padding-inline-start: 1.85rem;
+      color: var(--on-surface-variant);
+      font-size: 0.9375rem;
+      max-inline-size: 64ch;
+      text-wrap: pretty;
+    }
+
+    .faq-body p { margin: 0; }
+
+    /* CTA Card */
+    .cta-card {
+      background: var(--primary-container);
+      color: var(--on-primary-container);
+      border-radius: 2rem;
+      padding: clamp(2rem, 5vw, 3.5rem);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1.5rem;
+    }
+
+    .cta-card p {
+      margin: 0.5rem 0 0;
+      max-inline-size: 50ch;
+      opacity: 0.88;
+      text-wrap: pretty;
+    }
+
+    /* Footer */
+    .site-footer {
+      border-block-start: 1px solid var(--outline-variant);
+      padding-block: 2.25rem 3rem;
+      font-size: 0.875rem;
+      color: var(--on-surface-variant);
+    }
+
+    .footer-inner {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 1.25rem;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .footer-links a { text-decoration: none; font-weight: 600; }
+    .footer-links a:hover { color: var(--primary); text-decoration: underline; text-underline-offset: 3px; }
+  </style>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+
+  <div class="nav-shell">
+    <header class="nav-bar">
+      <a class="brand" href="/">
+        <span class="app-icon">
+          <img src="icon.svg" alt="" width="38" height="38">
+        </span>
+        <span>HushPod</span>
+      </a>
+      <nav aria-label="Primary">
+        <ul class="nav-links">
+          <li class="nav-hide-sm"><a href="#features">Features</a></li>
+          <li class="nav-hide-sm"><a href="#screenshots">Screenshots</a></li>
+          <li class="nav-hide-sm"><a href="#ai-modes">AI Modes</a></li>
+          <li class="nav-hide-sm"><a href="#faq">FAQ</a></li>
+          <li><a href="https://github.com/emkay5771/HushCast">GitHub</a></li>
+          <li><a class="btn btn-filled btn-sm" href="https://github.com/emkay5771/HushCast/releases">Download</a></li>
+        </ul>
+      </nav>
+    </header>
+  </div>
+
+  <main id="main">
+    <!-- 1. Hero + Live Interactive Player -->
+    <section class="hero" aria-labelledby="hero-heading">
+      <div class="wrap hero-grid">
+        <div>
+          <div class="hero-badge">
+            <span class="live-dot" aria-hidden="true"></span>
+            Free &amp; open source · Android 14+
+          </div>
+          <h1 id="hero-heading">Podcasts, without the <span class="hero-pill hero-promo is-filtered" id="hero-promo">ads</span> or <span class="hero-pill hero-word is-filtered" id="hero-word" aria-label="swearing"><span class="swap-slot slot-raw" aria-hidden="true">swearing</span><span class="swap-slot slot-muted" aria-hidden="true">@#!%&amp;*</span></span>.</h1>
+          <p class="hero-lede">
+            HushPod is a privacy-first Android podcast player that automatically mutes unwanted words and skips sponsor reads — powered by AI that runs right on your phone.
+          </p>
+          <div class="hero-actions">
+            <a class="btn btn-filled" href="https://github.com/emkay5771/HushCast/releases">Download for Android</a>
+            <a class="btn btn-tonal" href="#features">Explore features</a>
+          </div>
+          <ul class="hero-chips">
+            <li>100% on-device AI · Free forever</li>
+            <li>No account required</li>
+            <li>Android Auto ready</li>
+          </ul>
+        </div>
+
+        <aside class="phone-frame" id="demo-card" data-word-filter="true" data-skip-promos="true" aria-label="Interactive HushPod player preview">
+          <div class="phone-topbar">
+            <span>HushPod Player</span>
+            <span id="status-readout">On-device AI · Audio sample</span>
+          </div>
+
+          <div class="status-banner">
+            <div class="status-banner-left">
+              <div class="show-art">
+                <img src="icon.svg" alt="" width="46" height="46">
+              </div>
+              <div>
+                <div class="show-title">Tech &amp; Culture Daily</div>
+                <div class="show-meta">Ep. 142 · Real audio preview</div>
+              </div>
+            </div>
+            <span class="reclaimed-pill" id="saved-pill">6s sponsor skipped</span>
+          </div>
+
+          <div class="scrubber-card">
+            <div class="player-row">
+              <button type="button" class="play-btn" id="play-btn" aria-label="Play audio filter preview">
+                <svg id="play-icon" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 4 20 12 6 20 6 4"/></svg>
+              </button>
+              <div class="wave-track" id="waveform" aria-hidden="true"></div>
+            </div>
+            <div class="live-caption">
+              <span id="time-readout">00:00 / 00:13</span>
+              <span id="action-readout">Tap play to hear it filter</span>
+            </div>
+            <p class="transcript" aria-live="polite">
+              “Honestly, that launch was <span class="seg-word" id="seg-word">@#!%&amp;*</span> wild — nobody expected it.
+              <span class="seg-promo" id="seg-promo">Before we dive in, this episode is brought to you by MattressCloud — use code POD for 20% off.</span>
+              Now let’s see how it actually holds up.”
+            </p>
+          </div>
+
+          <div class="control-row">
+            <span class="control-caption">Preview filters</span>
+            <div class="m3-group" role="group" aria-label="Filter toggles">
+              <button type="button" class="m3-seg" id="promo-toggle" aria-pressed="true">Skip sponsors: On</button>
+              <button type="button" class="m3-seg" id="word-toggle" aria-pressed="true">Word bleeping: On</button>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- 2. Everyday Scenarios -->
+    <section class="section section-tinted" aria-labelledby="why-heading">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Built for real listening</div>
+          <h2 id="why-heading">Listen to the shows you love — without the parts you don’t</h2>
+        </div>
+
+        <div class="scenarios">
+          <article class="scenario-card reveal">
+            <span class="scenario-tag">Family &amp; car rides</span>
+            <h3>No more racing for the volume knob</h3>
+            <p>Play your favorite tech, sports, or history shows over car speakers with Android Auto — unwanted words are silently muted or snipped out before they play.</p>
+          </article>
+          <article class="scenario-card reveal">
+            <span class="scenario-tag">Daily commutes</span>
+            <h3>Glide past three-minute ad reads</h3>
+            <p>Skip both host-read promos and dynamically inserted ads automatically, and watch your <strong>Time Reclaimed</strong> add up across every show.</p>
+          </article>
+          <article class="scenario-card reveal">
+            <span class="scenario-tag">Total control</span>
+            <h3>Different rules for different shows</h3>
+            <p>Keep family listening strict, let comedy shows just duck or bleep, or turn filtering off for a specific podcast with one tap.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 3. Filtering + Full Podcast Player (Grouped Logically) -->
+    <section class="section" id="features" aria-labelledby="features-heading">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Everything inside HushPod</div>
+          <h2 id="features-heading">Smart filtering meets a full-featured podcast player</h2>
+          <p class="section-lede">You shouldn’t have to give up a great player just to get clean audio. HushPod pairs word-level AI filtering with everything you expect from a modern Android podcast app.</p>
+        </div>
+
+        <div class="m3-columns">
+          <div>
+            <h3 class="m3-group-title">Audio Filtering &amp; Ad Skipping</h3>
+            <div class="m3-stack reveal">
+              <article class="m3-item is-featured">
+                <div class="m3-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M11 5 6 9H2v6h4l5 4V5Z"/><line x1="22" x2="16" y1="9" y2="15"/><line x1="16" x2="22" y1="9" y2="15"/></svg>
+                </div>
+                <div>
+                  <h3>Mute unwanted words, your way</h3>
+                  <p>Multiple gentle filtering options — from smooth silence and volume ducking to classic bleeps, seamless micro-skips, or your own custom sound.</p>
+                </div>
+              </article>
+              <article class="m3-item">
+                <div class="m3-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="14" y1="18" y2="18"/></svg>
+                </div>
+                <div>
+                  <h3>Built-in presets &amp; custom word lists</h3>
+                  <p>Toggle Profanity (Light, Standard, Strict), Explicit Content, and Religious Exclamations, or add custom words and rules while leaving innocent names untouched.</p>
+                </div>
+              </article>
+              <article class="m3-item">
+                <div class="m3-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="5 4 15 12 5 20 5 4"/><line x1="19" x2="19" y1="5" y2="19"/></svg>
+                </div>
+                <div>
+                  <h3>Precision sponsor skipping</h3>
+                  <p>Catches host-read and geo-served dynamic ads with on-device boundary refinement and bridging, plus per-show Time Reclaimed stats.</p>
+                </div>
+              </article>
+            </div>
+          </div>
+
+          <div id="player">
+            <h3 class="m3-group-title">Modern Android Podcast Player</h3>
+            <div class="m3-stack reveal">
+              <article class="m3-item is-featured">
+                <div class="m3-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><circle cx="12" cy="12" r="9"/><path d="M8 14s1.5 2 4 2 4-2 4-2"/><line x1="9" x2="9.01" y1="9" y2="9"/><line x1="15" x2="15.01" y1="9" y2="9"/></svg>
+                </div>
+                <div>
+                  <h3>Material 3 Expressive design</h3>
+                  <p>Artwork-adaptive Material You colors, blurred podcast headers, predictive back gestures, customizable player actions, and Android 16 Live Activity progress.</p>
+                </div>
+              </article>
+              <article class="m3-item">
+                <div class="m3-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></svg>
+                </div>
+                <div>
+                  <h3>Android Auto &amp; playback polish</h3>
+                  <p>Car-ready queue browsing, variable speed (0.5×–3.0×), Trim Silence, Volume Boost, 10-second fade-out sleep timers, and OPML import.</p>
+                </div>
+              </article>
+              <article class="m3-item">
+                <div class="m3-icon" aria-hidden="true">
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg>
+                </div>
+                <div>
+                  <h3>Chapters, transcripts &amp; Podcasting 2.0</h3>
+                  <p>Auto-generated chapters, live-highlighted transcripts with ad markers, one-tap Undo on skipped ads, plus trailers, soundbites, and gpodder sync.</p>
+                </div>
+              </article>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 4. Real App Screenshots -->
+    <section class="section section-tinted" id="screenshots" aria-labelledby="shots-heading">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">See it in action</div>
+          <h2 id="shots-heading">Built to feel native on Android</h2>
+          <p class="section-lede">Artwork-adaptive Material 3 Expressive player, live transcripts with skipped sponsor pills, and auto-generated chapters.</p>
+        </div>
+
+        <div class="shots-grid">
+          <figure class="shot-card reveal">
+            <div class="shot-frame">
+              <img src="screenshots/player.webp" alt="Now playing screen showing colored ad and muted-word markers on the progress scrubber" loading="lazy">
+            </div>
+            <figcaption>Now Playing with ad &amp; mute markers on the scrubber</figcaption>
+          </figure>
+          <figure class="shot-card reveal">
+            <div class="shot-frame">
+              <img src="screenshots/transcript.webp" alt="Live speaker-labeled transcript showing a collapsed 150-second sponsor pill with a Play anyway button" loading="lazy">
+            </div>
+            <figcaption>Live transcripts &amp; collapsible sponsor pills</figcaption>
+          </figure>
+          <figure class="shot-card reveal">
+            <div class="shot-frame">
+              <img src="screenshots/chapters.webp" alt="Auto-generated podcast chapters list with an Edit skips button" loading="lazy">
+            </div>
+            <figcaption>Auto-generated chapters with one-tap skip editing</figcaption>
+          </figure>
+        </div>
+      </div>
+    </section>
+
+    <!-- 5. Privacy & How AI Runs (Accurate to v1.0.57) -->
+    <section class="section" id="ai-modes" aria-labelledby="privacy-heading">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Choose how AI runs</div>
+          <h2 id="privacy-heading">Private on your phone, or supercharged on your own machine</h2>
+          <p class="section-lede">Start with zero-setup on-device AI for free, or pair a Mac, PC, or your own free-tier Modal GPU anytime for faster processing and extra AI features.</p>
+        </div>
+
+        <div class="modes-grid">
+          <article class="mode-card is-primary reveal">
+            <div class="mode-head">
+              <h3>On-Device AI (Phone Only)</h3>
+              <span class="price-pill">Default · Free</span>
+            </div>
+            <ul class="check-list">
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                <span><strong>Easiest setup &amp; 100% offline:</strong> one-tap ~455 MB Wi-Fi model download. Audio never leaves your phone.</span>
+              </li>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                <span><strong>What’s included:</strong> English word muting, sponsor skipping with on-device boundary refinement, searchable transcripts, and auto-generated chapters.</span>
+              </li>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                <span><strong>Speed &amp; battery:</strong> takes a few minutes per hour of audio on phone CPU — best left to run automatically while charging overnight.</span>
+              </li>
+            </ul>
+          </article>
+
+          <article class="mode-card reveal">
+            <div class="mode-head">
+              <h3>Desktop / Self-Hosted Cloud Worker</h3>
+              <span class="price-pill">Optional · Free</span>
+            </div>
+            <ul class="check-list">
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                <span><strong>Fast &amp; zero phone battery impact:</strong> runs in under a minute on Apple Silicon / desktop GPU, or ~50–75 s per episode on your own free-tier Modal L4/A10G GPU.</span>
+              </li>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                <span><strong>Higher accuracy &amp; 25 languages:</strong> larger multilingual speech models, forced word alignment, and geo-served dynamic ad detection.</span>
+              </li>
+              <li>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+                <span><strong>Extra AI perks:</strong> unlocks LLM-titled chapters, neural multi-speaker labels (up to 10 speakers), episode summaries, and semantic search across episodes.</span>
+              </li>
+            </ul>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- 6. Getting Started -->
+    <section class="section section-tinted" id="how-it-works" aria-labelledby="how-heading">
+      <div class="wrap">
+        <div class="section-head">
+          <div class="section-kicker">Quick setup</div>
+          <h2 id="how-heading">Up and running in three minutes</h2>
+        </div>
+        <ol class="steps">
+          <li class="reveal">
+            <h3>Install &amp; import</h3>
+            <p>Install HushPod on Android 14+ and bring in your favorite shows via search, RSS, or OPML import.</p>
+          </li>
+          <li class="reveal">
+            <h3>Choose your filters</h3>
+            <p>Turn on a built-in preset or add custom words, pick your preferred muting style, and enable sponsor skipping.</p>
+          </li>
+          <li class="reveal">
+            <h3>Download local AI</h3>
+            <p>Grab the one-time ~455 MB on-device AI bundle over Wi-Fi — it downloads cleanly in the background while you browse.</p>
+          </li>
+          <li class="reveal">
+            <h3>Hit play</h3>
+            <p>Episodes are analyzed automatically while charging so playback stays clean on your phone and in the car.</p>
+          </li>
+        </ol>
+      </div>
+    </section>
+
+    <!-- 7. FAQ -->
+    <section class="section" id="faq" aria-labelledby="faq-heading">
+      <div class="wrap faq-wrap">
+        <div class="section-head">
+          <div class="section-kicker">Questions</div>
+          <h2 id="faq-heading">Frequently asked questions</h2>
+        </div>
+
+        <div class="accordion">
+          <details>
+            <summary>Is HushPod really free?</summary>
+            <div class="faq-body">
+              <p>Yes. On-device AI word muting, sponsor skipping, and pairing your own computer are 100% free and open source under GPL-3.0, with no ads or tracking.</p>
+            </div>
+          </details>
+          <details>
+            <summary>Will on-device AI drain my battery?</summary>
+            <div class="faq-body">
+              <p>By default, HushPod can be set to analyze upcoming episodes only while your phone is plugged in and charging, so your queue is ready before you head out without impacting daytime battery.</p>
+            </div>
+          </details>
+          <details>
+            <summary>Can I move my podcasts over from another app?</summary>
+            <div class="faq-body">
+              <p>Yes. Export an OPML file from Pocket Casts, AntennaPod, Overcast, or most other podcast apps and import it straight into HushPod in one tap.</p>
+            </div>
+          </details>
+          <details>
+            <summary>Does my audio ever leave my phone?</summary>
+            <div class="faq-body">
+              <p>Not with On-Device AI. Transcription and filtering happen locally on your Android device. Podcast feeds are fetched directly from their publishers.</p>
+            </div>
+          </details>
+          <details>
+            <summary>How accurate is the word muting and ad skipping?</summary>
+            <div class="faq-body">
+              <p>HushPod uses modern on-device speech recognition with word-level timestamps and ad boundary refinement. While no automated AI is 100% perfect, smart matching catches compounds, plurals, and dynamic ad reads while leaving everyday names alone.</p>
+            </div>
+          </details>
+          <details>
+            <summary>What Android version do I need?</summary>
+            <div class="faq-body">
+              <p>Android 14 (API 34) or higher on a 64-bit (arm64-v8a) device, with full Material 3 Expressive styling, Android Auto, and Android 16 Live Updates support.</p>
+            </div>
+          </details>
+        </div>
+      </div>
+    </section>
+
+    <!-- 7. Final CTA -->
+    <section class="section" aria-labelledby="cta-heading">
+      <div class="wrap">
+        <div class="cta-card">
+          <div>
+            <h2 id="cta-heading" style="margin: 0;">Ready for quieter, cleaner podcasts?</h2>
+            <p>Download the latest Android release on GitHub today — Google Play Store release coming soon.</p>
+          </div>
+          <div class="hero-actions" style="margin: 0;">
+            <a class="btn btn-filled" href="https://github.com/emkay5771/HushCast/releases">Download APK</a>
+            <a class="btn btn-outlined" href="https://github.com/emkay5771/HushCast">View source on GitHub</a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-inner">
+      <span>© 2026 HushPod · Open-source under GPL-3.0</span>
+      <ul class="footer-links">
+        <li><a href="/privacy">Privacy Policy</a></li>
+        <li><a href="/terms">Terms of Service</a></li>
+        <li><a href="/data-safety">Data Safety</a></li>
+        <li><a href="mailto:support@hushpod.app">support@hushpod.app</a></li>
+      </ul>
+    </div>
+  </footer>
+
+  <script>
+    (() => {
+      const card = document.getElementById("demo-card");
+      const waveform = document.getElementById("waveform");
+      const segWord = document.getElementById("seg-word");
+      const segPromo = document.getElementById("seg-promo");
+      const heroPromo = document.getElementById("hero-promo");
+      const heroWord = document.getElementById("hero-word");
+      const savedPill = document.getElementById("saved-pill");
+      const wordToggle = document.getElementById("word-toggle");
+      const promoToggle = document.getElementById("promo-toggle");
+      const playBtn = document.getElementById("play-btn");
+      const playIcon = document.getElementById("play-icon");
+      const timeReadout = document.getElementById("time-readout");
+      const actionReadout = document.getElementById("action-readout");
+      const statusReadout = document.getElementById("status-readout");
+
+      // Exact timestamps & RMS waveform computed from site/audio/sample.m4a
+      const TOTAL_SEC = 12.840;
+      const WORD_START = 1.63;
+      const WORD_END = 2.15;
+      const PROMO_START = 4.45;
+      const PROMO_END = 10.95;
+
+      // Exact BleepStyle.SOFT synthesizer matching BleepTone.kt:
+      // 620 Hz sine wave, 20 ms raised-cosine fade-in/out, matched to -18 dBFS speech
+      const BLEEP_FREQ_HZ = 620;
+      const BLEEP_GAIN = 0.138;
+      const BLEEP_RAMP_SEC = 0.020;
+      const FADE_IN_CURVE = Float32Array.from({ length: 16 }, (_, i) =>
+        BLEEP_GAIN * (0.5 - 0.5 * Math.cos((Math.PI * i) / 15))
+      );
+      const FADE_OUT_CURVE = Float32Array.from({ length: 16 }, (_, i) =>
+        BLEEP_GAIN * (0.5 + 0.5 * Math.cos((Math.PI * i) / 15))
+      );
+
+      let audioCtx = null;
+      let sampleBuffer = null;
+      let whooshBuffer = null;
+      let loadPromise = null;
+      let activeSource = null;
+      let speechGain = null;
+      let bleepOsc = null;
+      let bleepGainNode = null;
+      let bleepActive = false;
+      let isPlaying = false;
+      let startCtxTime = 0;
+      let startOffset = 0;
+      let pausedAt = 0;
+      let rafId = null;
+
+      function ensureAudioCtx() {
+        const Ctx = window.AudioContext || window.webkitAudioContext;
+        if (!Ctx) return null;
+        if (!audioCtx) audioCtx = new Ctx();
+        if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+        return audioCtx;
+      }
+
+      async function loadBuffers() {
+        const ctx = ensureAudioCtx();
+        if (!ctx) throw new Error("Web Audio unavailable");
+        if (sampleBuffer) return;
+        if (!loadPromise) {
+          loadPromise = Promise.all([
+            fetch("audio/sample.m4a").then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)),
+            fetch("audio/skip-whoosh.m4a").then((r) => r.arrayBuffer()).then((b) => ctx.decodeAudioData(b)).catch(() => null),
+          ]).then(([sBuf, wBuf]) => {
+            sampleBuffer = sBuf;
+            whooshBuffer = wBuf;
+          });
+        }
+        await loadPromise;
+      }
+
+      function playWhoosh() {
+        const ctx = ensureAudioCtx();
+        if (!ctx || !whooshBuffer) return;
+        const src = ctx.createBufferSource();
+        src.buffer = whooshBuffer;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(2.4, ctx.currentTime);
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        src.start(ctx.currentTime);
+      }
+
+      function startBleep() {
+        if (bleepActive) return;
+        const ctx = ensureAudioCtx();
+        if (!ctx) return;
+        const now = ctx.currentTime;
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = "sine";
+        osc.frequency.setValueAtTime(BLEEP_FREQ_HZ, now);
+        gain.gain.setValueAtTime(0, now);
+        gain.gain.setValueCurveAtTime(FADE_IN_CURVE, now, BLEEP_RAMP_SEC);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now);
+        bleepOsc = osc;
+        bleepGainNode = gain;
+        bleepActive = true;
+      }
+
+      function stopBleep() {
+        if (!bleepActive || !audioCtx || !bleepOsc || !bleepGainNode) return;
+        const now = audioCtx.currentTime;
+        const osc = bleepOsc;
+        const gain = bleepGainNode;
+        bleepOsc = null;
+        bleepGainNode = null;
+        bleepActive = false;
+        try {
+          gain.gain.cancelScheduledValues(now);
+          gain.gain.setValueCurveAtTime(FADE_OUT_CURVE, now, BLEEP_RAMP_SEC);
+          osc.stop(now + BLEEP_RAMP_SEC + 0.01);
+        } catch (_) {
+          try { osc.stop(); } catch (__) {}
+        }
+      }
+
+      function stopSourceOnly() {
+        if (activeSource) {
+          const old = activeSource;
+          activeSource = null;
+          old.onended = null;
+          try { old.stop(); } catch (_) {}
+        }
+      }
+
+      function startPlaybackFrom(offsetSec, delaySec = 0) {
+        const ctx = ensureAudioCtx();
+        if (!ctx || !sampleBuffer) return;
+        stopSourceOnly();
+        const dur = sampleBuffer.duration || TOTAL_SEC;
+        const clamped = Math.max(0, Math.min(offsetSec, dur));
+        if (clamped >= dur - 0.02) {
+          finishPlayback();
+          return;
+        }
+        const when = ctx.currentTime + delaySec;
+        const src = ctx.createBufferSource();
+        src.buffer = sampleBuffer;
+        src.loop = false;
+        const gain = ctx.createGain();
+        gain.gain.setValueAtTime(1, when);
+        src.connect(gain);
+        gain.connect(ctx.destination);
+        activeSource = src;
+        speechGain = gain;
+        startCtxTime = when;
+        startOffset = clamped;
+        isPlaying = true;
+        src.onended = () => {
+          if (activeSource === src && isPlaying) {
+            finishPlayback();
+          }
+        };
+        src.start(when, clamped);
+      }
+
+      function getCurrentTime() {
+        if (!isPlaying || !audioCtx) return pausedAt;
+        const dur = sampleBuffer ? sampleBuffer.duration : TOTAL_SEC;
+        return Math.min(dur, startOffset + Math.max(0, audioCtx.currentTime - startCtxTime));
+      }
+
+      const heights = [
+        85, 51, 80, 84, 60, 84, 46, 51, 86, 56, 24, 75,
+        92, 44, 64, 88, 71, 87, 57, 42, 25, 76, 79, 67,
+        59, 60, 26, 83, 79, 84, 58, 22
+      ];
+      const bars = heights.map((h, idx) => {
+        const bar = document.createElement("span");
+        bar.className = "wbar";
+        bar.style.blockSize = `${h}%`;
+        const t = ((idx + 0.5) / heights.length) * TOTAL_SEC;
+        if (t >= WORD_START && t <= WORD_END) bar.classList.add("is-word");
+        if (t >= PROMO_START && t <= PROMO_END) bar.classList.add("is-promo");
+        waveform.appendChild(bar);
+        return bar;
+      });
+
+      function updateSaved() {
+        const skipPromos = card.dataset.skipPromos === "true";
+        const wordOn = card.dataset.wordFilter === "true";
+        segWord.textContent = wordOn ? "@#!%&*" : "freakin’";
+        heroPromo.classList.toggle("is-filtered", skipPromos);
+        heroWord.classList.toggle("is-filtered", wordOn);
+        if (skipPromos && wordOn) savedPill.textContent = "6s sponsor skipped";
+        else if (skipPromos) savedPill.textContent = "6s sponsor skipped";
+        else if (wordOn) savedPill.textContent = "1 word bleeped";
+        else savedPill.textContent = "Raw audio";
+      }
+
+      function pulseEl(el) {
+        el.classList.add("is-pulse");
+        setTimeout(() => el.classList.remove("is-pulse"), 450);
+      }
+
+      function setStoppedUI() {
+        cancelAnimationFrame(rafId);
+        stopBleep();
+        playBtn.setAttribute("aria-label", "Play audio filter preview");
+        playIcon.innerHTML = '<polygon points="6 4 20 12 6 20 6 4"/>';
+        statusReadout.textContent = "On-device AI · Audio sample";
+        heroWord.classList.remove("is-pulse");
+        heroPromo.classList.remove("is-pulse");
+        segWord.classList.remove("is-now");
+        segPromo.classList.remove("is-now");
+      }
+
+      function finishPlayback() {
+        isPlaying = false;
+        stopSourceOnly();
+        const dur = sampleBuffer ? sampleBuffer.duration : TOTAL_SEC;
+        pausedAt = dur;
+        setStoppedUI();
+        bars.forEach((b) => {
+          b.classList.add("is-played");
+          b.classList.remove("is-active");
+        });
+        const tot = Math.round(dur);
+        timeReadout.textContent = `00:${String(tot).padStart(2, "0")} / 00:${String(tot).padStart(2, "0")}`;
+        actionReadout.textContent = "Finished — tap play to replay";
+      }
+
+      function syncFrame() {
+        const dur = sampleBuffer ? sampleBuffer.duration : TOTAL_SEC;
+        let t = getCurrentTime();
+
+        // Sample-accurate in-memory sponsor skip with built-in SkipSound.WHOOSH
+        if (isPlaying && card.dataset.skipPromos === "true" && t >= PROMO_START && t < PROMO_END) {
+          playWhoosh();
+          startPlaybackFrom(PROMO_END, 0.32);
+          t = PROMO_END;
+          actionReadout.textContent = "Skipped sponsor read →";
+          pulseEl(heroPromo);
+        }
+
+        // Real-time word bleeping using default BleepStyle.SOFT (620 Hz soft tone)
+        const inWord = t >= WORD_START && t <= WORD_END;
+        const inPromo = t >= PROMO_START && t <= PROMO_END;
+        const shouldBleep = isPlaying && card.dataset.wordFilter === "true" && inWord;
+        if (speechGain && audioCtx) {
+          speechGain.gain.setValueAtTime(shouldBleep ? 0 : 1, audioCtx.currentTime);
+        }
+        if (shouldBleep) startBleep();
+        else stopBleep();
+
+        const cursor = !isPlaying && t === 0 ? -1 : Math.min(bars.length - 1, Math.floor((t / dur) * bars.length));
+        bars.forEach((b, i) => {
+          b.classList.toggle("is-played", i <= cursor);
+          b.classList.toggle("is-active", isPlaying && i === cursor);
+        });
+
+        segWord.classList.toggle("is-now", isPlaying && inWord);
+        segPromo.classList.toggle("is-now", isPlaying && inPromo);
+        heroWord.classList.toggle("is-pulse", isPlaying && inWord);
+        if (isPlaying && inPromo) heroPromo.classList.add("is-pulse");
+
+        const sec = Math.floor(t);
+        const tot = Math.round(dur);
+        timeReadout.textContent = `00:${String(sec).padStart(2, "0")} / 00:${String(tot).padStart(2, "0")}`;
+
+        if (isPlaying) {
+          if (inWord) {
+            actionReadout.textContent = card.dataset.wordFilter === "true" ? "Soft bleep applied" : "Playing unfiltered";
+          } else if (inPromo) {
+            actionReadout.textContent = "Playing sponsor read";
+          } else if (t < PROMO_END || t > PROMO_END + 0.6) {
+            actionReadout.textContent = "Clean speech playing";
+          }
+          rafId = requestAnimationFrame(syncFrame);
+        }
+      }
+
+      playBtn.addEventListener("click", async () => {
+        if (isPlaying) {
+          pausedAt = getCurrentTime();
+          isPlaying = false;
+          stopSourceOnly();
+          setStoppedUI();
+          actionReadout.textContent = "Paused";
+          return;
+        }
+        try {
+          ensureAudioCtx();
+          if (!sampleBuffer) {
+            actionReadout.textContent = "Loading audio…";
+            await loadBuffers();
+          }
+          const dur = sampleBuffer.duration || TOTAL_SEC;
+          if (pausedAt >= dur - 0.1) pausedAt = 0;
+          startPlaybackFrom(pausedAt);
+          playBtn.setAttribute("aria-label", "Pause audio filter preview");
+          playIcon.innerHTML = '<rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/>';
+          statusReadout.textContent = "On-device AI · Playing";
+          syncFrame();
+        } catch (err) {
+          actionReadout.textContent = "Audio blocked — tap again to play";
+        }
+      });
+
+      wordToggle.addEventListener("click", () => {
+        const next = card.dataset.wordFilter !== "true";
+        card.dataset.wordFilter = String(next);
+        wordToggle.setAttribute("aria-pressed", String(next));
+        wordToggle.textContent = `Word bleeping: ${next ? "On" : "Off"}`;
+        if (!next) {
+          stopBleep();
+          if (speechGain && audioCtx) speechGain.gain.setValueAtTime(1, audioCtx.currentTime);
+        }
+        updateSaved();
+        if (!isPlaying) syncFrame();
+      });
+
+      promoToggle.addEventListener("click", () => {
+        const next = card.dataset.skipPromos !== "true";
+        card.dataset.skipPromos = String(next);
+        promoToggle.setAttribute("aria-pressed", String(next));
+        promoToggle.textContent = `Skip sponsors: ${next ? "On" : "Off"}`;
+        updateSaved();
+        if (!isPlaying) syncFrame();
+      });
+    })();
+  </script>
+</body>
+</html>

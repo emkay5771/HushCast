@@ -1,11 +1,11 @@
 # HushPod
 
-![License](https://img.shields.io/github/license/emkay5771/HushCast?style=for-the-badge) ![GitHub release (latest by date)](https://img.shields.io/github/v/release/emkay5771/HushCast?style=for-the-badge)
+[![Website](https://img.shields.io/badge/website-hushpod.app-0f6b63?style=for-the-badge)](https://hushpod.app) ![License](https://img.shields.io/github/license/emkay5771/HushCast?style=for-the-badge) ![GitHub release (latest by date)](https://img.shields.io/github/v/release/emkay5771/HushCast?style=for-the-badge)
 
 **HushPod** is a privacy-first, open-source podcast app for **Android** that automatically mutes or removes unwanted words and skips sponsor reads—using AI that runs **right on your phone**, on your **home Mac/PC**, or on your own **free-tier cloud GPU**.
 
 > [!NOTE]
-> **First-time setup on your phone:** After installing the APK, open **Settings → HushPod** to either download the on-device AI models over Wi-Fi **or** pair a Desktop/Cloud Companion Worker via QR code or local network discovery.
+> **First-time setup on your phone:** On first launch, HushPod's built-in setup wizard guides you through choosing On-Device AI (with a one-time ~455 MB Wi-Fi download) or pairing a Desktop/Cloud Companion Worker, picking content filter presets, and adding starter shows.
 
 ---
 
@@ -114,9 +114,9 @@ Requires **JDK 17+** and **Android SDK 37** (`platforms;android-37.0`, `build-to
    ```
 3. Run unit tests and build the debug APK:
    ```bash
-   ./gradlew :core:automute-engine:testDebugUnitTest :app:testDebugUnitTest :app:assembleDebug
+   ./gradlew :core:automute-engine:testDebugUnitTest :app:testFossDebugUnitTest :app:assembleFossDebug
    ```
-   The APK will be generated at `app/build/outputs/apk/debug/app-debug.apk`.
+   The APK will be generated at `app/build/outputs/apk/foss/debug/app-foss-debug.apk` (or use `:app:assemblePlayDebug` for the Google Play flavor).
 
 ---
 

@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "app.hushcast.automute"
+    namespace = "app.hushpod.automute"
     compileSdk = 37
     ndkVersion = "27.2.12479018"
 

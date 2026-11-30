@@ -30,7 +30,7 @@ void quiet_log(ggml_log_level level, const char * text, void *) {
 }  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_load(
+Java_app_hushpod_automute_nativebridge_WhisperJni_load(
         JNIEnv * env, jclass, jstring jpath, jboolean useDtw, jboolean useFlashAttn, jboolean isTiny) {
     whisper_log_set(quiet_log, nullptr);
     const char * path = env->GetStringUTFChars(jpath, nullptr);
@@ -52,14 +52,14 @@ Java_app_hushcast_automute_nativebridge_WhisperJni_load(
 
 // The audio buffer (PcmBuffer): 16 kHz mono float32 in native memory, off the Java heap.
 extern "C" JNIEXPORT jlong JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_pcmNew(JNIEnv *, jclass, jint capacity) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_pcmNew(JNIEnv *, jclass, jint capacity) {
     auto * v = new std::vector<float>();
     v->reserve(capacity > 0 ? (size_t) capacity : 0);
     return reinterpret_cast<jlong>(v);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_pcmAppend(
+Java_app_hushpod_automute_nativebridge_WhisperJni_pcmAppend(
         JNIEnv * env, jclass, jlong pcm, jfloatArray x, jint offset, jint count) {
     auto * v = reinterpret_cast<std::vector<float> *>(pcm);
     const size_t at = v->size();
@@ -68,18 +68,18 @@ Java_app_hushcast_automute_nativebridge_WhisperJni_pcmAppend(
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_pcmSize(JNIEnv *, jclass, jlong pcm) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_pcmSize(JNIEnv *, jclass, jlong pcm) {
     auto * v = reinterpret_cast<std::vector<float> *>(pcm);
     return v ? static_cast<jint>(v->size()) : 0;
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_pcmFree(JNIEnv *, jclass, jlong pcm) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_pcmFree(JNIEnv *, jclass, jlong pcm) {
     delete reinterpret_cast<std::vector<float> *>(pcm);
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_pcmKeepTail(JNIEnv *, jclass, jlong pcm, jint keepSamples) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_pcmKeepTail(JNIEnv *, jclass, jlong pcm, jint keepSamples) {
     auto * v = reinterpret_cast<std::vector<float> *>(pcm);
     if (!v) return;
     if (keepSamples <= 0) {
@@ -138,7 +138,7 @@ static bool whisper_jni_abort(void * user_data) {
 // Transcribes [startSample, endSample) (or full buffer if endSample < 0).
 // Returns Object[] { float[] (segment, start, end per word, seconds), byte[][] (UTF-8 word text) }.
 extern "C" JNIEXPORT jobjectArray JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_transcribeRange(
+Java_app_hushpod_automute_nativebridge_WhisperJni_transcribeRange(
         JNIEnv * env, jclass, jlong h, jlong pcm, jint startSample, jint endSample,
         jint threads, jstring jlang, jint beam_size, jstring jvadPath, jobject jcb) {
     auto * ctx = reinterpret_cast<whisper_context *>(h);
@@ -273,7 +273,7 @@ Java_app_hushcast_automute_nativebridge_WhisperJni_transcribeRange(
 
 // Runs ggml Silero VAD on the PcmBuffer and returns float[] { start0, end0, start1, end1, ... } in seconds.
 extern "C" JNIEXPORT jfloatArray JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_vadDetectSpeech(
+Java_app_hushpod_automute_nativebridge_WhisperJni_vadDetectSpeech(
         JNIEnv * env, jclass, jstring jvadPath, jlong pcm, jint threads,
         jfloat threshold, jint minSilenceDurationMs) {
     whisper_log_set(quiet_log, nullptr);
@@ -315,7 +315,7 @@ Java_app_hushcast_automute_nativebridge_WhisperJni_vadDetectSpeech(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_free(JNIEnv *, jclass, jlong h) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_free(JNIEnv *, jclass, jlong h) {
     whisper_free(reinterpret_cast<whisper_context *>(h));
 }
 
@@ -503,12 +503,12 @@ struct NativeFft {
 }  // namespace
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_resamplerNew(JNIEnv *, jclass, jint inRate, jint outRate) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_resamplerNew(JNIEnv *, jclass, jint inRate, jint outRate) {
     return reinterpret_cast<jlong>(new NativeResampler(inRate, outRate));
 }
 
 extern "C" JNIEXPORT jfloatArray JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_resamplerProcess(
+Java_app_hushpod_automute_nativebridge_WhisperJni_resamplerProcess(
         JNIEnv * env, jclass, jlong h, jfloatArray jinput, jint offset, jint count) {
     auto * r = reinterpret_cast<NativeResampler *>(h);
     if (r->passthrough) {
@@ -535,7 +535,7 @@ Java_app_hushcast_automute_nativebridge_WhisperJni_resamplerProcess(
 }
 
 extern "C" JNIEXPORT jfloatArray JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_resamplerFinish(JNIEnv * env, jclass, jlong h) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_resamplerFinish(JNIEnv * env, jclass, jlong h) {
     auto * r = reinterpret_cast<NativeResampler *>(h);
     if (r->passthrough) return env->NewFloatArray(0);
     const int64_t end = r->hist_base + (int64_t) r->hist.size();
@@ -551,17 +551,17 @@ Java_app_hushcast_automute_nativebridge_WhisperJni_resamplerFinish(JNIEnv * env,
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_resamplerFree(JNIEnv *, jclass, jlong h) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_resamplerFree(JNIEnv *, jclass, jlong h) {
     delete reinterpret_cast<NativeResampler *>(h);
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_fftNew(JNIEnv *, jclass, jint n) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_fftNew(JNIEnv *, jclass, jint n) {
     return reinterpret_cast<jlong>(new NativeFft(n));
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_fftTransform(
+Java_app_hushpod_automute_nativebridge_WhisperJni_fftTransform(
         JNIEnv * env, jclass, jlong h, jdoubleArray jre, jdoubleArray jim, jboolean inverse) {
     auto * f = reinterpret_cast<NativeFft *>(h);
     jdouble * re = (jdouble *) env->GetPrimitiveArrayCritical(jre, nullptr);
@@ -574,7 +574,7 @@ Java_app_hushcast_automute_nativebridge_WhisperJni_fftTransform(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_fftFree(JNIEnv *, jclass, jlong h) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_fftFree(JNIEnv *, jclass, jlong h) {
     delete reinterpret_cast<NativeFft *>(h);
 }
 
@@ -590,7 +590,7 @@ struct NativeMp3Decoder {
 };
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_mp3Open(JNIEnv * env, jclass, jstring jpath) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_mp3Open(JNIEnv * env, jclass, jstring jpath) {
     const char * path = env->GetStringUTFChars(jpath, nullptr);
     auto * dec = new NativeMp3Decoder();
     if (!drmp3_init_file(&dec->mp3, path, nullptr)) {
@@ -604,22 +604,22 @@ Java_app_hushcast_automute_nativebridge_WhisperJni_mp3Open(JNIEnv * env, jclass,
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_mp3SampleRate(JNIEnv *, jclass, jlong h) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_mp3SampleRate(JNIEnv *, jclass, jlong h) {
     return (jint) reinterpret_cast<NativeMp3Decoder *>(h)->mp3.sampleRate;
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_mp3Channels(JNIEnv *, jclass, jlong h) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_mp3Channels(JNIEnv *, jclass, jlong h) {
     return (jint) reinterpret_cast<NativeMp3Decoder *>(h)->mp3.channels;
 }
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_mp3TotalFrames(JNIEnv *, jclass, jlong h) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_mp3TotalFrames(JNIEnv *, jclass, jlong h) {
     return (jlong) drmp3_get_pcm_frame_count(&reinterpret_cast<NativeMp3Decoder *>(h)->mp3);
 }
 
 extern "C" JNIEXPORT jint JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_mp3ReadChunk(
+Java_app_hushpod_automute_nativebridge_WhisperJni_mp3ReadChunk(
         JNIEnv * env, jclass, jlong h, jfloatArray jmid, jfloatArray jside) {
     auto * dec = reinterpret_cast<NativeMp3Decoder *>(h);
     const jsize maxFrames = env->GetArrayLength(jmid);
@@ -653,7 +653,7 @@ Java_app_hushcast_automute_nativebridge_WhisperJni_mp3ReadChunk(
 }
 
 extern "C" JNIEXPORT jboolean JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_mp3Seek(
+Java_app_hushpod_automute_nativebridge_WhisperJni_mp3Seek(
         JNIEnv *, jclass, jlong h, jlong frameIndex) {
     auto * dec = reinterpret_cast<NativeMp3Decoder *>(h);
     if (frameIndex < 0) frameIndex = 0;
@@ -668,7 +668,7 @@ Java_app_hushcast_automute_nativebridge_WhisperJni_mp3Seek(
 }
 
 extern "C" JNIEXPORT void JNICALL
-Java_app_hushcast_automute_nativebridge_WhisperJni_mp3Close(JNIEnv *, jclass, jlong h) {
+Java_app_hushpod_automute_nativebridge_WhisperJni_mp3Close(JNIEnv *, jclass, jlong h) {
     auto * dec = reinterpret_cast<NativeMp3Decoder *>(h);
     drmp3_uninit(&dec->mp3);
     delete dec;

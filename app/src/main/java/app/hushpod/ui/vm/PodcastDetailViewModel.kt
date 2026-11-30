@@ -1,0 +1,252 @@
+package app.hushpod.ui.vm
+
+import android.content.Context
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.toArgb
+import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.cachedIn
+import app.hushpod.api.db.AppDatabase
+import app.hushpod.api.db.dao.PodcastEpisodesFilter
+import app.hushpod.api.db.dao.PodcastEpisodesOrder
+import app.hushpod.api.db.dao.PodcastEpisodesOrderBy
+import app.hushpod.api.db.model.PodcastEpisodeBundle
+import app.hushpod.api.db.model.PodcastModel
+import app.hushpod.background.work.SingularPodcastUpdateWork
+import app.hushpod.manager.SubscriptionManager
+import app.hushpod.ui.component.model.podcast.PodcastSearchFilterOrderBarState
+import app.hushpod.ui.view.model.Destinations
+import coil3.Image
+import coil3.asDrawable
+import com.materialkolor.ktx.themeColorOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.FlowPreview
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.launch
+
+private data class QueryBundle(
+    val search: String,
+    val orderBy: PodcastEpisodesOrderBy,
+    val order: PodcastEpisodesOrder,
+    val filter: Set<PodcastEpisodesFilter>,
+    val filterNot: Set<PodcastEpisodesFilter>,
+    val groupBySeason: Boolean,
+    val seasonOrder: PodcastEpisodesOrder
+)
+
+class PodcastDetailViewModel(
+    val db: AppDatabase,
+    val podcast: PodcastModel,
+    val settingsRepository: app.hushpod.SettingsRepository? = null
+) : ViewModel() {
+
+    val subscriptionManager = SubscriptionManager(
+        db = db
+    )
+
+    val searchFilterOrderBarState = PodcastSearchFilterOrderBarState(
+        isSerial = podcast.itunesType.equals("serial", ignoreCase = true)
+    )
+
+    val hasSeasons = db.podcastEpisodes().hasSeasons(podcast.origin)
+
+    init {
+        settingsRepository?.let { repo ->
+            viewModelScope.launch {
+                repo.appearance.episodeListDefaults.collect { defaults ->
+                    searchFilterOrderBarState.applyDefaults(defaults)
+                }
+            }
+        }
+        viewModelScope.launch {
+            hasSeasons.first { it }
+            searchFilterOrderBarState.applySeasonGroupingDefault()
+        }
+        // From the stored row, not the model this page opened with: a refresh can bring the
+        // show's type (and its seasons) after the page is open, and this view model outlives it.
+        viewModelScope.launch {
+            db.podcasts().observeItunesType(podcast.origin)
+                .first { it.equals("serial", ignoreCase = true) }
+            searchFilterOrderBarState.applySerialDefault()
+            hasSeasons.first { it }
+            searchFilterOrderBarState.applySeasonGroupingDefault()
+        }
+    }
+
+    @OptIn(FlowPreview::class, ExperimentalCoroutinesApi::class)
+    val episodePager =
+        snapshotFlow {
+            QueryBundle(
+                search = searchFilterOrderBarState.searchQuery.value,
+                orderBy = searchFilterOrderBarState.orderBy.value,
+                order = searchFilterOrderBarState.order.value,
+                filter = searchFilterOrderBarState.filter.toSet(),
+                filterNot = searchFilterOrderBarState.negativeFilter.toSet(),
+                groupBySeason = searchFilterOrderBarState.groupBySeason.value,
+                seasonOrder = searchFilterOrderBarState.effectiveSeasonOrder
+            )
+        }
+            .distinctUntilChanged()
+            .debounce { if (it.search.isBlank()) 0L else 200L }
+            .flatMapLatest { q ->
+                Pager(PagingConfig(pageSize = 30, prefetchDistance = 30)) {
+                    val query = db.podcastEpisodes().buildQuery(
+                        origin = podcast.origin,
+                        searchQuery = q.search,
+                        orderBy = q.orderBy,
+                        order = q.order,
+                        filter = q.filter,
+                        filterNot = q.filterNot,
+                        groupBySeason = q.groupBySeason,
+                        seasonOrder = q.seasonOrder
+                    )
+
+                    db.podcastEpisodes().queryPaged(query)
+                }.flow
+            }
+            .cachedIn(viewModelScope)
+
+    val subscription =
+        db.podcastSubscriptions().get(podcast.origin)
+
+    var selectedDestination by mutableStateOf(Destinations.EPISODES)
+
+    var isRefreshing by mutableStateOf(false)
+    var refreshError by mutableStateOf<String?>(null)
+
+    val showSettingsBottomSheet = mutableStateOf(false)
+    val showDeleteDialog = mutableStateOf(false)
+    val showUnsubscribeDialog = mutableStateOf(false)
+
+    val lazyListState = LazyListState()
+    val snackbarHostState = SnackbarHostState()
+
+    fun updatePodcast(context: Context, podcast: PodcastModel) {
+        viewModelScope.launch {
+            isRefreshing = true
+            refreshError = null
+            try {
+                SingularPodcastUpdateWork(context, db)
+                    .doWork(podcast)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                refreshError = e.message ?: "Could not refresh podcast"
+            } finally {
+                isRefreshing = false
+            }
+        }
+    }
+
+    fun enableNotifications() {
+        viewModelScope.launch {
+            db.podcastSubscriptions()
+                .enableNotifications(podcast.origin)
+        }
+    }
+
+    fun disableNotifications() {
+        viewModelScope.launch {
+            db.podcastSubscriptions()
+                .disableNotifications(podcast.origin)
+        }
+    }
+
+    fun enableAutoDownload() {
+        viewModelScope.launch {
+            db.podcastSubscriptions()
+                .enableAutoDownload(podcast.origin)
+        }
+    }
+
+    fun disableAutoDownload() {
+        viewModelScope.launch {
+            db.podcastSubscriptions()
+                .disableAutoDownload(podcast.origin)
+        }
+    }
+
+    fun subscribe() {
+        viewModelScope.launch {
+            subscriptionManager.subscribe(podcast.origin)
+        }
+    }
+
+    fun unsubscribe() {
+        viewModelScope.launch {
+            subscriptionManager.unsubscribe(podcast.origin)
+        }
+    }
+
+    fun deletePodcast() {
+        viewModelScope.launch {
+            if(db.podcastSubscriptions().getSync(podcast.origin) != null) {
+                subscriptionManager.unsubscribe(podcast.origin)
+            }
+
+            db.podcasts().delete(podcast)
+        }
+    }
+
+    fun markAsPlayed(bundle: PodcastEpisodeBundle) {
+        viewModelScope.launch {
+            db.podcastEpisodePlayStates()
+                .savePlayed(bundle.episode.id, true)
+
+            db.playbackQueue().remove(bundle.episode.id)
+
+            db.syncActions()
+                .addPlayState(
+                    origin = bundle.episode.origin,
+                    episodeId = bundle.episode.id,
+                    audioUrl = bundle.episode.audioUrl,
+                    duration = bundle.episode.duration,
+                    state = bundle.playState?.state ?: 0,
+                    played = true
+                )
+        }
+    }
+
+    fun markAsUnplayed(bundle: PodcastEpisodeBundle) {
+        viewModelScope.launch {
+            db.podcastEpisodePlayStates()
+                .savePlayed(bundle.episode.id, false)
+
+            db.syncActions()
+                .addPlayState(
+                    origin = bundle.episode.origin,
+                    episodeId = bundle.episode.id,
+                    audioUrl = bundle.episode.audioUrl,
+                    duration = bundle.episode.duration,
+                    state = bundle.playState?.state ?: 0,
+                    played = false
+                )
+        }
+    }
+
+    fun updateImageSeedColor(
+        context: Context,
+        image: Image
+    ) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val themeColor = image.asDrawable(context.resources)
+                .toBitmap().asImageBitmap().themeColorOrNull()
+
+            db.podcasts().updateImageSeedColor(podcast.origin, themeColor?.toArgb() ?: -1)
+        }
+    }
+
+}

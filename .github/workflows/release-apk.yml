@@ -82,8 +82,8 @@ jobs:
       - name: Run unit tests and lint
         run: ./gradlew :core:automute-engine:testDebugUnitTest :app:testPlayDebugUnitTest :app:testFossDebugUnitTest :app:lintPlayDebug :app:lintFossDebug
 
-      # GitHub releases are always the "publish" build: app.podiumpodcasts.podium.debug,
-      # signed with the CI key, so existing installs keep updating in place.  The Play upload
+      # GitHub releases are always the "publish" build: app.hushpod.debug,
+      # signed with the CI key, so GitHub installs keep updating in place.  The Play upload
       # key (SIGNING_* secrets) is only used by release-play-aab.yml; setting it must never
       # switch this workflow to a different package or signature.
       - name: Build Publish APK

@@ -1,0 +1,86 @@
+package app.hushpod.ui.component.model.episode
+
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.DoneAll
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.FilledIconToggleButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.IconToggleButtonColors
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.res.stringResource
+import app.hushpod.R
+import app.hushpod.api.db.model.PodcastEpisodeBundle
+import app.hushpod.ui.helper.LocalDatabase
+import kotlinx.coroutines.launch
+
+@OptIn(ExperimentalMaterial3ExpressiveApi::class)
+@Composable
+fun PodcastEpisodeMarkAsPlayedButton(
+    bundle: PodcastEpisodeBundle,
+    colors: IconToggleButtonColors = IconButtonDefaults.filledIconToggleButtonColors()
+) {
+    val scope = rememberCoroutineScope()
+    val db = LocalDatabase.current
+    val mediaPlayerVm: app.hushpod.ui.vm.MediaPlayerViewModel =
+        androidx.lifecycle.viewmodel.compose.viewModel()
+
+    val playState = bundle.playState
+
+    FilledIconToggleButton(
+        checked = playState?.played == true,
+        onCheckedChange = {
+            if(playState == null) return@FilledIconToggleButton
+
+            scope.launch {
+                if(!playState.played) {
+                    db.podcastEpisodes()
+                        .unnewAndUpdateNewEpisodesCount(
+                            origin = bundle.episode.origin,
+                            episodeId = bundle.episode.id
+                        )
+                }
+
+                if(playState.played) {
+                    db.podcastEpisodePlayStates().set(
+                        bundle.episode.id, 0, false
+                    )
+
+                    db.syncActions()
+                        .addPlayState(
+                            origin = bundle.episode.origin,
+                            episodeId = bundle.episode.id,
+                            audioUrl = bundle.episode.audioUrl,
+                            duration = bundle.episode.duration,
+                            state = 0,
+                            played = false
+                        )
+                } else {
+                    db.podcastEpisodePlayStates()
+                        .savePlayed(bundle.episode.id, true)
+
+                    db.syncActions()
+                        .addPlayState(
+                            origin = bundle.episode.origin,
+                            episodeId = bundle.episode.id,
+                            audioUrl = bundle.episode.audioUrl,
+                            duration = bundle.episode.duration,
+                            state = bundle.episode.duration,
+                            played = true
+                        )
+
+                    mediaPlayerVm.removeEpisodeFromPlaybackAndQueue(bundle.episode.id)
+                }
+            }
+        },
+
+        colors = colors
+    ) {
+        Icon(
+            imageVector = if (playState?.played == true) Icons.Rounded.DoneAll else Icons.Rounded.Check,
+            contentDescription = stringResource(R.string.common_action_mark_as_played)
+        )
+    }
+}
