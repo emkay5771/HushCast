@@ -35,7 +35,12 @@ from .fingerprint import (
     normalize_podcast_key,
 )
 from .forced_align import MIN_WORD_SCORE, ForcedAligner, count_alignable_words
-from .transcript_repair import build_initial_prompt, repair_hard_cuts, strip_prompt_leak
+from .transcript_repair import (
+    build_initial_prompt,
+    recover_missed_profanity,
+    repair_hard_cuts,
+    strip_prompt_leak,
+)
 from .models import (
     PIPELINE_VERSION,
     AdSegmentDto,
@@ -1387,11 +1392,13 @@ class LocalMlBackend:
                     f"Transcribed {len(segments)} segments / {len(words)} words in {tr_sec:.1f}s ({rt_speed:.1f}x realtime)",
                 )
 
+                word_scores: Optional[list[float]] = None
                 if words and segments and len(pcm_16k) > 0 and self._forced_aligner.is_available():
                     on_progress(JobState.TRANSCRIBING, 61, f"Refining word timing ({len(words)} words)")
                     t_fa = time.monotonic()
+                    word_scores = [-1.0] * len(words)
                     n_aligned = self._forced_aligner.align_words(
-                        pcm_16k, segments, words, cancel_event=cancel_event
+                        pcm_16k, segments, words, cancel_event=cancel_event, word_scores=word_scores
                     )
                     align_s = time.monotonic() - t_fa
                     if n_aligned > 0:
@@ -1411,6 +1418,37 @@ class LocalMlBackend:
                             62,
                             f"Aligned {n_aligned}/{len(words)} words in {time.monotonic() - t_fa:.1f}s",
                         )
+
+                if (
+                    words
+                    and len(pcm_16k) > 0
+                    and self._should_use_parakeet(lang)
+                    and detect_accelerator() == "cuda"
+                    and os.environ.get("HUSHCAST_PROFANITY_VERIFY", "1").strip() != "0"
+                ):
+                    try:
+                        fw_decode = _make_fw_window_decoder(
+                            self._get_faster_whisper_pipeline().model, pcm_16k, lang, 16000
+                        )
+
+                        def _verify_clip(start_s: float, end_s: float) -> list[WordDto]:
+                            return [
+                                WordDto(
+                                    start=round(start_s + float(w.start), 3),
+                                    end=round(start_s + float(w.end), 3),
+                                    text=w.text.strip(),
+                                )
+                                for w in fw_decode(start_s, end_s, "")
+                            ]
+
+                        recover_missed_profanity(
+                            pcm_16k,
+                            words,
+                            _verify_clip,
+                            word_scores=word_scores,
+                        )
+                    except Exception:
+                        logger.warning("Targeted profanity verification skipped", exc_info=True)
 
             if cancel_event is not None and cancel_event.is_set():
                 raise RuntimeError("Job cancelled")

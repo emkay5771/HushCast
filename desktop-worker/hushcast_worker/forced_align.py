@@ -178,6 +178,7 @@ class ForcedAligner:
         pad_sec: float = 0.15,
         cancel_event: Optional[threading.Event] = None,
         min_score: float = MIN_WORD_SCORE,
+        word_scores: Optional[list[float]] = None,
     ) -> int:
         """
         Refines `words` timestamps in-place using CTC forced alignment grouped into
@@ -258,7 +259,7 @@ class ForcedAligner:
                         continue
                     ratio = (job.e_idx - job.s_idx) / float(em_cpu.size(0) * sr)
                     refined += _apply_spans(
-                        words, job.norm_pairs, spans_list, job.chunk_s, ratio, min_score, scores_log
+                        words, job.norm_pairs, spans_list, job.chunk_s, ratio, min_score, scores_log, word_scores
                     )
                 except Exception:
                     logger.debug("MMS_FA window alignment skipped", exc_info=True)
@@ -316,6 +317,7 @@ def _apply_spans(
     ratio: float,
     min_score: float,
     scores_log: list[float],
+    word_scores: Optional[list[float]] = None,
 ) -> int:
     """Moves each word to its aligned span when the span is sane and confident. Returns the count."""
     refined = 0
@@ -324,6 +326,8 @@ def _apply_spans(
             continue
         avg_score = sum(float(sp.score) for sp in spans) / len(spans)
         scores_log.append(avg_score)
+        if word_scores is not None and 0 <= wi < len(word_scores):
+            word_scores[wi] = avg_score
         ns = round(chunk_s + spans[0].start * ratio, 3)
         ne = round(chunk_s + spans[-1].end * ratio, 3)
         # Sane span (<= 1.5 s per word, V23) and a confident alignment. The scores are mean token

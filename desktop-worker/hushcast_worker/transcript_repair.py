@@ -304,3 +304,214 @@ def repair_hard_cuts(
         time.monotonic() - t_rep,
     )
     return flat, n_replaced
+
+
+# ---------------------------------------------------------------------------------------------
+# Targeted second-pass profanity recovery for fast ASR models (e.g. Parakeet TDT):
+# Detects active-speech gaps where a crosstalk word was dropped AND low-MMS_FA-score words
+# that are phonetic confusables of profanity (e.g. "fuck" -> "fox"), then runs a tiny 2-3s
+# second-pass decode (e.g. faster-whisper) on ONLY those suspect windows and splices in any
+# recovered profanity words.
+# ---------------------------------------------------------------------------------------------
+
+_PROFANITY_RE = re.compile(
+    r"^(?:fuck\w*|motherfuck\w*|shit\w*|bullshit\w*|bitch\w*|asshole\w*|bastard\w*|"
+    r"cunt\w*|dick\w*|piss\w*|damn\w*|goddamn\w*|hell|crap\w*)$",
+    re.IGNORECASE,
+)
+
+_CENSORED_RE = re.compile(r"^[a-z]{1,2}\*{2,}[a-z]*$", re.IGNORECASE)
+
+_PROFANITY_LEADINS: frozenset[str] = frozenset({
+    "the", "a", "oh", "holy", "full", "piece", "of", "so", "no", "what",
+    "this", "that", "my", "your", "some", "bull", "dumb", "jack", "bat",
+    "horse", "dip", "cluster", "dog", "give", "dont", "don't", "no",
+})
+
+_CONFUSABLE_WORDS: frozenset[str] = frozenset({
+    "fox", "fork", "fudge", "funk", "duck", "ducking", "tucking", "trucking",
+    "sucking", "buck", "bucking", "pluck", "plucking", "freaking", "fricking",
+    "ship", "sheet", "shoot", "shut", "shuck", "shed", "sit", "sitting",
+    "beach", "pitch", "stitch", "witch", "rich", "ditch", "bass", "ash",
+    "dam", "dame", "heck", "hail", "heal", "held", "cram", "crab", "scrap",
+    "peace", "peas", "deck", "dig", "digs", "dick's",
+})
+
+
+def _is_profanity_token(text: str) -> bool:
+    norm = re.sub(r"[^a-z']", "", text.lower())
+    if not norm or norm == "he'll":
+        return False
+    return bool(_PROFANITY_RE.match(norm))
+
+
+def find_profanity_suspect_windows(
+    pcm_16k,
+    words: Sequence[WordDto],
+    *,
+    word_scores: Optional[Sequence[float]] = None,
+    max_windows: int = 24,
+    pad_s: float = 0.65,
+    sr: int = 16000,
+) -> list[tuple[float, float, str]]:
+    """Finds up to `max_windows` (start_s, end_s, reason) windows likely to contain a missed swear word."""
+    import numpy as np
+
+    if len(words) < 2 or len(pcm_16k) < sr // 2:
+        return []
+    dur_s = len(pcm_16k) / float(sr)
+    candidates: list[tuple[float, float, float, str]] = []  # (priority, center_start, center_end, kind)
+
+    # Type A: active-speech gaps between consecutive words where a word may have been dropped
+    for i in range(len(words) - 1):
+        g0 = float(words[i].end)
+        g1 = float(words[i + 1].start)
+        gap = g1 - g0
+        if gap < 0.25 or gap > 2.5:
+            continue
+        i0 = max(0, int((g0 + 0.04) * sr))
+        i1 = min(len(pcm_16k), int((g1 - 0.04) * sr))
+        if i1 - i0 < sr // 10:
+            continue
+        seg = pcm_16k[i0:i1]
+        rms = float(np.sqrt(np.mean(seg * seg)))
+        if rms < 0.022:
+            continue
+        prev_tok = re.sub(r"[^a-z']", "", words[i].text.lower())
+        boost = 2.0 if prev_tok in _PROFANITY_LEADINS else 1.0
+        # Only take non-leadin gaps if they are clear speech (>= 0.35s, strong RMS)
+        if boost == 1.0 and (gap < 0.35 or rms < 0.035):
+            continue
+        candidates.append((rms * boost, g0, g1, "gap"))
+
+    # Type B: low-MMS_FA-score phonetic confusables or censored/starred tokens
+    for i, w in enumerate(words):
+        raw = w.text.strip()
+        if _CENSORED_RE.match(raw):
+            candidates.append((10.0, float(w.start), float(w.end), "censored"))
+            continue
+        if word_scores is not None and i < len(word_scores):
+            sc = float(word_scores[i])
+            if 0.0 <= sc < 0.45:
+                norm = re.sub(r"[^a-z']", "", raw.lower())
+                if norm in _CONFUSABLE_WORDS:
+                    candidates.append((5.0 * (1.0 - sc), float(w.start), float(w.end), "low_score"))
+
+    if not candidates:
+        return []
+
+    # Sort by priority descending, merge nearby windows, and cap at max_windows
+    candidates.sort(key=lambda x: x[0], reverse=True)
+    selected: list[tuple[float, float, str]] = []
+    for _, c0, c1, kind in candidates:
+        w0 = max(0.0, c0 - pad_s)
+        w1 = min(dur_s, c1 + pad_s)
+        if any(not (w1 < s0 or w0 > s1) for s0, s1, _ in selected):
+            continue
+        selected.append((round(w0, 3), round(w1, 3), kind))
+        if len(selected) >= max_windows:
+            break
+
+    selected.sort(key=lambda x: x[0])
+    return selected
+
+
+def recover_missed_profanity(
+    pcm_16k,
+    words: list[WordDto],
+    clip_transcriber: Callable[[float, float], list[WordDto]],
+    *,
+    word_scores: Optional[Sequence[float]] = None,
+    max_windows: int = 24,
+) -> int:
+    """Runs `clip_transcriber` on suspect windows and splices in any missed profanity words in place.
+
+    Only inserts or replaces profanity tokens; normal editorial words are left untouched.
+    Returns the number of profanity words recovered.
+    """
+    t0 = time.monotonic()
+    windows = find_profanity_suspect_windows(
+        pcm_16k,
+        words,
+        word_scores=word_scores,
+        max_windows=max_windows,
+    )
+    if not windows:
+        return 0
+
+    recovered = 0
+    additions: list[WordDto] = []
+    replaced_indices: dict[int, WordDto] = {}
+
+    for w0, w1, kind in windows:
+        try:
+            clip_words = clip_transcriber(w0, w1)
+        except Exception:
+            logger.debug("Profanity verify clip %.2f-%.2f failed", w0, w1, exc_info=True)
+            continue
+        for cw in clip_words:
+            if not _is_profanity_token(cw.text):
+                continue
+            mid = 0.5 * (float(cw.start) + float(cw.end))
+            # Skip if a profanity word is already present nearby
+            if any(
+                _is_profanity_token(ew.text) and abs(0.5 * (ew.start + ew.end) - mid) <= 0.45
+                for ew in words
+            ):
+                continue
+            # Check if this overlaps a low-score confusable/censored word to replace in place
+            match_idx: Optional[int] = None
+            for idx, ew in enumerate(words):
+                ew_mid = 0.5 * (float(ew.start) + float(ew.end))
+                if abs(ew_mid - mid) <= 0.35:
+                    raw = ew.text.strip()
+                    norm = re.sub(r"[^a-z']", "", raw.lower())
+                    is_low = (
+                        word_scores is not None
+                        and idx < len(word_scores)
+                        and 0.0 <= float(word_scores[idx]) < 0.45
+                    )
+                    if _CENSORED_RE.match(raw) or (is_low and norm in _CONFUSABLE_WORDS):
+                        match_idx = idx
+                        break
+            if match_idx is not None:
+                replaced_indices[match_idx] = WordDto(
+                    start=round(float(cw.start), 3),
+                    end=round(max(float(cw.end), float(cw.start) + 0.05), 3),
+                    text=cw.text.strip(),
+                )
+                recovered += 1
+            elif kind == "gap":
+                # Only insert into an actual gap (don't collide with existing confident words)
+                overlaps_existing = any(
+                    float(ew.start) < mid < float(ew.end)
+                    for ew in words
+                )
+                if not overlaps_existing:
+                    additions.append(
+                        WordDto(
+                            start=round(float(cw.start), 3),
+                            end=round(max(float(cw.end), float(cw.start) + 0.05), 3),
+                            text=cw.text.strip(),
+                        )
+                    )
+                    recovered += 1
+
+    if replaced_indices:
+        for idx, new_w in replaced_indices.items():
+            words[idx] = new_w
+    if additions:
+        words.extend(additions)
+        words.sort(key=lambda w: (w.start, w.end))
+        for i in range(len(words) - 1):
+            if words[i + 1].start > words[i].start and words[i].end > words[i + 1].start:
+                words[i].end = words[i + 1].start
+
+    logger.info(
+        "Targeted profanity verify: checked %d suspect window(s), recovered %d word(s) in %.2fs",
+        len(windows),
+        recovered,
+        time.monotonic() - t0,
+    )
+    return recovered
+
