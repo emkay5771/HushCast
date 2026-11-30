@@ -263,7 +263,7 @@ _gpu_base_image = (
     .env({
         "HF_HOME": "/data/models/hf",
         "HUSHCAST_ASR_ENGINE": "parakeet",
-        "HUSHCAST_PARAKEET_MODEL": "nvidia/parakeet-tdt-0.6b-v3",
+        "HUSHCAST_PARAKEET_MODEL": "nvidia/parakeet-tdt-0.6b-v2",
         "HUSHCAST_PARAKEET_RUNTIME": "nemo",
     })
 )

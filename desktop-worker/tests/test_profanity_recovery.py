@@ -82,3 +82,41 @@ def test_silent_gap_and_hell_contraction_ignored() -> None:
     )
     assert n == 0
     assert [w.text for w in words] == ["the", "end"]
+
+
+def test_scan_ctc_profanity_and_corroborated_splice() -> None:
+    from hushcast_worker.forced_align import _apply_ctc_profanity_hits, scan_ctc_profanity
+
+    labels = ("-", "a", "i", "e", "n", "o", "u", "t", "s", "r", "m", "k", "l", "d", "g", "h", "y", "b", "p", "w", "c", "v", "j", "z", "f")
+    idx = {ch: i for i, ch in enumerate(labels)}
+
+    # Build a synthetic CTC log-prob sequence: "what - - the - - f u k - - on" (20ms per frame)
+    seq = ["-", "-"] + ["w", "h", "a", "t"] + ["-", "-"] + ["t", "h", "e"] + ["-", "-"] + ["f", "f", "u", "u", "k", "k"] + ["-", "-"] + ["o", "n"]
+    em = np.full((len(seq), len(labels)), -10.0, dtype=np.float32)
+    for t, ch in enumerate(seq):
+        em[t, idx[ch]] = -0.05  # prob ~0.95
+
+    hits = scan_ctc_profanity(em, labels, chunk_s=10.0, ratio=0.02)
+    assert len(hits) == 1
+    assert hits[0].text == "fuck"
+    assert 10.20 <= hits[0].start <= 10.35
+
+    # Case 1: gap insertion ("What the [fuck] on")
+    words = [
+        WordDto(start=10.04, end=10.12, text="What"),
+        WordDto(start=10.16, end=10.22, text="the"),
+        WordDto(start=10.42, end=10.46, text="on"),
+    ]
+    n1 = _apply_ctc_profanity_hits(words, hits, [0.95, 0.92, 0.94])
+    assert n1 == 1
+    assert [w.text for w in words] == ["What", "the", "fuck", "on"]
+
+    # Case 2: low-score "Fox" replaced, high-score "Fox" untouched
+    words_low = [WordDto(start=10.26, end=10.38, text="Fox")]
+    assert _apply_ctc_profanity_hits(words_low, hits, [0.30]) == 1
+    assert words_low[0].text == "fuck"
+
+    words_high = [WordDto(start=10.26, end=10.38, text="Fox")]
+    assert _apply_ctc_profanity_hits(words_high, hits, [0.92]) == 0
+    assert words_high[0].text == "Fox"
+

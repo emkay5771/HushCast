@@ -50,6 +50,7 @@ class ForcedAligner:
         self._model = None
         self._tokenizer = None
         self._aligner = None
+        self._labels: tuple[str, ...] = ()
         self._device = "cpu"
         self._sample_rate = 16000
         self._batchable = False
@@ -94,6 +95,10 @@ class ForcedAligner:
                 self._model = model
                 self._tokenizer = bundle.get_tokenizer()
                 self._aligner = bundle.get_aligner()
+                try:
+                    self._labels = tuple(bundle.get_labels(star=None))
+                except TypeError:
+                    self._labels = tuple(bundle.get_labels())
                 self._batchable = _is_batchable(model)
                 logger.info(
                     "Loaded MMS_FA forced aligner on %s (batch size %d)", self._device, self._batch_size()
@@ -229,6 +234,12 @@ class ForcedAligner:
 
         refined = 0
         scores_log: list[float] = []
+        internal_scores = word_scores if word_scores is not None else [-1.0] * len(words)
+        ctc_hits: list[WordDto] = []
+        scan_ctc = (
+            bool(self._labels)
+            and os.environ.get("HUSHCAST_CTC_PROFANITY_RECOVER", "1").strip() != "0"
+        )
         pos = 0
         while pos < len(jobs):
             if cancel_event is not None and cancel_event.is_set():
@@ -259,11 +270,24 @@ class ForcedAligner:
                         continue
                     ratio = (job.e_idx - job.s_idx) / float(em_cpu.size(0) * sr)
                     refined += _apply_spans(
-                        words, job.norm_pairs, spans_list, job.chunk_s, ratio, min_score, scores_log, word_scores
+                        words, job.norm_pairs, spans_list, job.chunk_s, ratio, min_score, scores_log, internal_scores
                     )
+                    if scan_ctc:
+                        ctc_hits.extend(
+                            scan_ctc_profanity(em_cpu, self._labels, job.chunk_s, ratio)
+                        )
                 except Exception:
                     logger.debug("MMS_FA window alignment skipped", exc_info=True)
                     continue
+
+        if ctc_hits:
+            n_ctc = _apply_ctc_profanity_hits(words, ctc_hits, internal_scores)
+            if n_ctc > 0:
+                logger.info(
+                    "MMS_FA CTC acoustic scan recovered %d missed profanity word(s) (from %d raw hits)",
+                    n_ctc,
+                    len(ctc_hits),
+                )
 
         if scores_log:
             arr_s = np.asarray(scores_log, dtype=np.float32)
@@ -372,3 +396,160 @@ def _is_batchable(model) -> bool:
         return True
     except Exception:
         return False
+
+
+# ---------------------------------------------------------------------------------------------
+# Zero-cost MMS_FA CTC acoustic profanity recovery:
+# Reuses the per-frame character log-probs (`em_cpu`) already computed during forced alignment
+# to catch dropped or language-model-substituted high-severity profanity (e.g. "What the [fuck]",
+# "William Fox" -> "William fuck") with 0.0s extra GPU time and ~20ms CPU overhead.
+# ---------------------------------------------------------------------------------------------
+
+_CTC_PROFANITY_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"\bbul+sh[ie]t\b"), "bullshit"),
+    (re.compile(r"\bf[ua]c*k+in+g?\b"), "fucking"),
+    (re.compile(r"\bf[ua]c*k+er+s?\b"), "fucker"),
+    (re.compile(r"\bf[ua]c*k+(?:ed|t)\b"), "fucked"),
+    (re.compile(r"\bf[ua]c*k+\b"), "fuck"),
+    (re.compile(r"\bsh[ie]t+y\b"), "shitty"),
+    (re.compile(r"\bsh[ie]t+in+g?\b"), "shitting"),
+    (re.compile(r"\bsh[ie]t+\b"), "shit"),
+    (re.compile(r"\bb[ie]t*ch(?:es|in+g?)?\b"), "bitch"),
+    (re.compile(r"\bc[ua]nt+s?\b"), "cunt"),
+)
+
+_EXISTING_PROFANITY_RE = re.compile(
+    r"^(?:fuck\w*|motherfuck\w*|shit\w*|bullshit\w*|bitch\w*|asshole\w*|bastard\w*|"
+    r"cunt\w*|dick\w*|piss\w*|damn\w*|goddamn\w*|hell|crap\w*)$",
+    re.IGNORECASE,
+)
+
+
+def scan_ctc_profanity(
+    em_cpu,
+    labels: tuple[str, ...],
+    chunk_s: float,
+    ratio: float,
+    *,
+    min_mean_prob: float = 0.52,
+    blank_gap_frames: int = 2,
+) -> list[WordDto]:
+    """Greedy-decodes an MMS_FA CTC emission matrix `[T, V]` and returns high-confidence profanity hits."""
+    if em_cpu is None or not labels:
+        return []
+    # Support both torch.Tensor and numpy ndarray for easy unit testing
+    arr = em_cpu.numpy() if hasattr(em_cpu, "numpy") else np.asarray(em_cpu)
+    if arr.ndim != 2 or arr.shape[0] == 0:
+        return []
+
+    top_ids = np.argmax(arr, axis=-1)
+    top_logp = arr[np.arange(arr.shape[0]), top_ids]
+    top_probs = np.exp(np.clip(top_logp, -20.0, 0.0))
+
+    # Build collapsed character stream with space separators on >= blank_gap_frames consecutive blanks
+    chars: list[str] = []
+    char_frames: list[tuple[int, int, float]] = []  # (start_f, end_f, peak_prob)
+    prev_id = 0
+    blank_run = 0
+
+    for f_idx in range(len(top_ids)):
+        tid = int(top_ids[f_idx])
+        if tid == 0:
+            blank_run += 1
+            prev_id = 0
+            continue
+        if blank_run >= blank_gap_frames and chars and chars[-1] != " ":
+            chars.append(" ")
+            char_frames.append((f_idx, f_idx, 1.0))
+        blank_run = 0
+        if tid == prev_id and char_frames:
+            sf, _, pk = char_frames[-1]
+            char_frames[-1] = (sf, f_idx + 1, max(pk, float(top_probs[f_idx])))
+        else:
+            ch = labels[tid] if tid < len(labels) else ""
+            if ch and ch != "-" and ch != "*":
+                chars.append(ch)
+                char_frames.append((f_idx, f_idx + 1, float(top_probs[f_idx])))
+        prev_id = tid
+
+    if not chars:
+        return []
+    decoded = "".join(chars)
+
+    hits: list[WordDto] = []
+    seen_spans: list[tuple[float, float]] = []
+    for pat, canonical in _CTC_PROFANITY_PATTERNS:
+        for m in pat.finditer(decoded):
+            c0, c1 = m.start(), m.end()
+            seg_frames = char_frames[c0:c1]
+            if not seg_frames:
+                continue
+            mean_p = sum(p for _, _, p in seg_frames) / len(seg_frames)
+            if mean_p < min_mean_prob:
+                continue
+            ws = round(chunk_s + seg_frames[0][0] * ratio, 3)
+            we = round(chunk_s + seg_frames[-1][1] * ratio, 3)
+            dur = we - ws
+            if dur < 0.07 or dur > 0.90:
+                continue
+            if any(not (we < s0 or ws > s1) for s0, s1 in seen_spans):
+                continue
+            seen_spans.append((ws, we))
+            hits.append(WordDto(start=ws, end=we, text=canonical))
+    return hits
+
+
+def _apply_ctc_profanity_hits(
+    words: list[WordDto],
+    ctc_hits: list[WordDto],
+    word_scores: list[float],
+    *,
+    low_score_threshold: float = 0.55,
+) -> int:
+    """Splices corroborated CTC profanity hits into `words` (gaps or low-score substitutions only)."""
+    if not ctc_hits:
+        return 0
+
+    def _is_prof(txt: str) -> bool:
+        norm = re.sub(r"[^a-z']", "", txt.lower())
+        return bool(norm and norm != "he'll" and _EXISTING_PROFANITY_RE.match(norm))
+
+    recovered = 0
+    additions: list[WordDto] = []
+    replaced: dict[int, WordDto] = {}
+
+    for hit in sorted(ctc_hits, key=lambda w: w.start):
+        mid = 0.5 * (hit.start + hit.end)
+        # Skip if profanity is already present nearby
+        if any(_is_prof(w.text) and abs(0.5 * (w.start + w.end) - mid) <= 0.45 for w in words):
+            continue
+        if any(abs(0.5 * (w.start + w.end) - mid) <= 0.45 for w in additions):
+            continue
+
+        # Check if hit overlaps an existing word
+        overlapping = [
+            i for i, w in enumerate(words)
+            if not (hit.end <= w.start + 0.02 or hit.start >= w.end - 0.02)
+        ]
+        if not overlapping:
+            # Clean gap (dropped word like "What the [fuck?]" or off-mic "bullshit")
+            additions.append(hit)
+            recovered += 1
+        elif len(overlapping) == 1:
+            idx = overlapping[0]
+            sc = word_scores[idx] if idx < len(word_scores) else -1.0
+            # Only replace an existing word if MMS_FA scored it poorly (e.g. "Fox" vs acoustic "fuk")
+            if 0.0 <= sc < low_score_threshold and idx not in replaced:
+                replaced[idx] = hit
+                recovered += 1
+
+    for idx, new_w in replaced.items():
+        words[idx] = new_w
+    if additions:
+        words.extend(additions)
+        words.sort(key=lambda w: (w.start, w.end))
+        for i in range(len(words) - 1):
+            if words[i + 1].start > words[i].start and words[i].end > words[i + 1].start:
+                words[i].end = words[i + 1].start
+    return recovered
+

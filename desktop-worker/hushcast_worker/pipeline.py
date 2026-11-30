@@ -729,6 +729,11 @@ class LocalMlBackend:
             return False
         if engine not in ("parakeet", "auto"):
             return False
+        model_id = os.environ.get("HUSHCAST_PARAKEET_MODEL", "").strip().lower()
+        if model_id.endswith("-v2"):
+            code = (lang or "en").strip().lower().replace("_", "-").split("-")[0]
+            if code != "en":
+                return False
         return is_parakeet_language(lang) and self._parakeet.is_available()
 
     def _should_use_faster_whisper(self) -> bool:
@@ -1424,7 +1429,7 @@ class LocalMlBackend:
                     and len(pcm_16k) > 0
                     and self._should_use_parakeet(lang)
                     and detect_accelerator() == "cuda"
-                    and os.environ.get("HUSHCAST_PROFANITY_VERIFY", "1").strip() != "0"
+                    and os.environ.get("HUSHCAST_PROFANITY_VERIFY", "0").strip() == "1"
                 ):
                     try:
                         fw_decode = _make_fw_window_decoder(
