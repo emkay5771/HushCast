@@ -399,7 +399,7 @@ def setup_models() -> None:
 
 @app.cls(
     image=gpu_image,
-    gpu=["L4", "T4"],
+    gpu=["L4", "A10G"],
     cpu=4.0,
     memory=16384,
     volumes={str(DATA_DIR): volume},
@@ -409,7 +409,7 @@ def setup_models() -> None:
     timeout=1800,
 )
 class GpuWorker:
-    """Dedicated L4/T4 GPU worker (matching sm_89/sm_75 CUDA builds) that warms up once per container."""
+    """Dedicated L4/A10G GPU worker (24 GB Ampere/Ada bf16) that warms up once per container."""
 
     @modal.enter()
     def enter(self) -> None:

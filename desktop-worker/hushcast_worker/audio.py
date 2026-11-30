@@ -355,12 +355,8 @@ def _decode_audio_streams_ffmpeg(
     max_24k = int(max_seconds * 24000)
     limit_msg = f"Decoded audio exceeds {int(max_seconds // 3600)}-hour limit"
 
-    ch24_layout = "stereo" if is_stereo else "mono"
-    filter_graph = (
-        f"[0:a]asplit=2[a16][a24];"
-        f"[a16]aresample=16000,aformat=sample_fmts=flt:channel_layouts=mono[out16];"
-        f"[a24]aresample=24000,aformat=sample_fmts=flt:channel_layouts={ch24_layout}[out24]"
-    )
+    ch24 = 2 if is_stereo else 1
+    dur_cap = f"{max_seconds + 2.0:.3f}"
 
     with tempfile.TemporaryDirectory(prefix="hushcast_dec_") as tmpdir:
         p16 = Path(tmpdir) / "pcm16k.f32"
@@ -373,18 +369,31 @@ def _decode_audio_streams_ffmpeg(
             "-y",
             "-i",
             str(audio_path),
+            "-map",
+            "0:a:0",
             "-vn",
             "-t",
-            f"{max_seconds + 2.0:.3f}",
-            "-filter_complex",
-            filter_graph,
-            "-map",
-            "[out16]",
+            dur_cap,
+            "-ac",
+            "1",
+            "-ar",
+            "16000",
+            "-c:a",
+            "pcm_f32le",
             "-f",
             "f32le",
             str(p16),
             "-map",
-            "[out24]",
+            "0:a:0",
+            "-vn",
+            "-t",
+            dur_cap,
+            "-ac",
+            str(ch24),
+            "-ar",
+            "24000",
+            "-c:a",
+            "pcm_f32le",
             "-f",
             "f32le",
             str(p24),
@@ -392,6 +401,8 @@ def _decode_audio_streams_ffmpeg(
         try:
             proc = subprocess.run(cmd, capture_output=True, timeout=300, check=False)
             if proc.returncode != 0 or not p16.exists() or not p24.exists():
+                err_txt = (proc.stderr or b"").decode("utf-8", errors="ignore").strip()[:300]
+                logger.warning("ffmpeg dual-stream decode failed (rc=%d): %s; falling back to PyAV", proc.returncode, err_txt)
                 return None
             size16 = p16.stat().st_size
             size24 = p24.stat().st_size
@@ -399,7 +410,6 @@ def _decode_audio_streams_ffmpeg(
                 return None
             if size16 > max_16k * 4:
                 raise ValueError(limit_msg)
-            ch24 = 2 if is_stereo else 1
             if size24 > max_24k * ch24 * 4:
                 raise ValueError(limit_msg)
 

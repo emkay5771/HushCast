@@ -361,7 +361,13 @@ class SpeakerEmbedder:
                     except Exception:
                         pass
                 providers = [
-                    ("CUDAExecutionProvider", {"gpu_mem_limit": 512 * 1024 * 1024}),
+                    (
+                        "CUDAExecutionProvider",
+                        {
+                            "gpu_mem_limit": 1536 * 1024 * 1024,
+                            "arena_extend_strategy": "kSameAsRequested",
+                        },
+                    ),
                     "CPUExecutionProvider",
                 ]
             else:
