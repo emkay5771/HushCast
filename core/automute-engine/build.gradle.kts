@@ -34,6 +34,14 @@ android {
         }
     }
 
+    // Keep debug symbols in the library's .so files so :app's debugSymbolLevel = "FULL"
+    // can extract and embed them into the Play AAB (while still stripping the shipped .so).
+    packaging {
+        jniLibs {
+            keepDebugSymbols += "**/*.so"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_11
         targetCompatibility = JavaVersion.VERSION_11
