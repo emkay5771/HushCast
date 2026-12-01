@@ -106,14 +106,14 @@ class ModelDownloadWorker(
         nm.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
-                "HushCast Model Downloads",
+                "HushPod Model Downloads",
                 NotificationManager.IMPORTANCE_LOW
             )
         )
         val cancelIntent = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
         val clamped = progress.coerceIn(0, 100)
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
-            .setContentTitle("Downloading HushCast AI Models")
+            .setContentTitle("Downloading HushPod AI Models")
             .setContentText(label)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setOngoing(true)

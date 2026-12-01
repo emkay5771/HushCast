@@ -156,6 +156,16 @@ class PodcastEpisodeDownloadWorker(
                 reason == androidx.work.WorkInfo.STOP_REASON_DEVICE_STATE
             kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) {
                 runCatching {
+                    // If this worker was cancelled because ExistingWorkPolicy.REPLACE enqueued a
+                    // newer worker for the same episode, leave the new work's ANALYZING status alone.
+                    val replacedByNewerWork = WorkManager.getInstance(applicationContext)
+                        .getWorkInfosForUniqueWorkFlow(generateUniqueWorkName(episodeId))
+                        .first()
+                        .any { it.id != this@PodcastEpisodeDownloadWorker.id && !it.state.isFinished }
+                    if (replacedByNewerWork) {
+                        android.util.Log.i("HushCastDesktop", "Worker replaced ep=$episodeId; keeping ANALYZING status")
+                        return@runCatching
+                    }
                     val autoMuteDao = app.hushpod.automute.storage.AutoMuteDatabase.getInstance(applicationContext).dao()
                     val existing = autoMuteDao.getStatus(episodeId)
                     if (existing != null && existing.badge == app.hushpod.automute.dsp.ReadinessBadge.ANALYZING.name) {

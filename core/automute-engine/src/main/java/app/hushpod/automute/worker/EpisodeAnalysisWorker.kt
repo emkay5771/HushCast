@@ -194,14 +194,14 @@ class EpisodeAnalysisWorker(
         val manager = applicationContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "HushCast On-Device Analysis",
+            "HushPod On-Device Analysis",
             NotificationManager.IMPORTANCE_LOW
         )
         manager.createNotificationChannel(channel)
 
         val cancelIntent = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
         val clamped = progress.coerceIn(0, 100)
-        val titleText = episodeTitle.ifBlank { "HushCast Audio Analysis" }
+        val titleText = episodeTitle.ifBlank { "HushPod Audio Analysis" }
         val chipText = if (clamped > 0) "$clamped%" else "AI"
 
         val builder = NotificationCompat.Builder(applicationContext, CHANNEL_ID)

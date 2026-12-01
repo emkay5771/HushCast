@@ -71,7 +71,7 @@ class ModelManager(private val context: Context) {
         if (p.adTagger.exists() && p.adTagger.length() > 0L) {
             return p.adTagger
         }
-        error("Ad tagger model not downloaded. Download models in HushCast setup.")
+        error("Ad tagger model not downloaded. Download models in HushPod setup.")
     }
 
     fun loadTaggerBytes(): ByteArray = taggerFile().readBytes()

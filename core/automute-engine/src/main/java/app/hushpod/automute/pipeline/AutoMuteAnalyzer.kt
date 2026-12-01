@@ -180,7 +180,7 @@ class AutoMuteAnalyzer(
 
         // E3: Fail fast if word-mute models are missing; fall back to word-mute-only if only ad models are missing
         if (!modelManager.areWordMuteModelsReady()) {
-            error("AI models missing. Download models on Wi-Fi in HushCast setup.")
+            error("AI models missing. Download models on Wi-Fi in HushPod setup.")
         }
         val effectiveQuickWordMuteOnly = quickWordMuteOnly || !modelManager.areAdModelsReady()
         pruneOrphanCheckpointsOnce()

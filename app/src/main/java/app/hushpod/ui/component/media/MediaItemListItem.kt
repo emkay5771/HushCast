@@ -11,6 +11,7 @@ import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.DragHandle
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.PlaylistRemove
+import androidx.compose.material.icons.rounded.Schedule
 import androidx.compose.material.icons.rounded.VerticalAlignTop
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -77,6 +79,9 @@ fun MediaItemListItem(
             analysisStatus?.badge?.let { ReadinessBadge.valueOf(it) }
         }.getOrNull() ?: ReadinessBadge.NOT_PROCESSED
     }
+    val isQueuedForWorker = readinessBadge == ReadinessBadge.ANALYZING &&
+        (analysisStatus?.progressPercent ?: 0) == 0 &&
+        analysisStatus?.stageLabel.orEmpty().startsWith("Queued", ignoreCase = true)
 
     SegmentedListItem(
         modifier = if(count == 1)
@@ -120,32 +125,58 @@ fun MediaItemListItem(
                 )
 
                 val badgeLabel = when (readinessBadge) {
-                    ReadinessBadge.READY -> "AI ready"
+                    ReadinessBadge.READY -> "Hushed"
                     ReadinessBadge.WORD_MUTE_READY -> "Word mute"
-                    ReadinessBadge.ANALYZING -> "${analysisStatus?.progressPercent ?: 0}%"
+                    ReadinessBadge.ANALYZING -> when {
+                        isQueuedForWorker -> "Queued"
+                        (analysisStatus?.progressPercent ?: 0) > 0 -> "${analysisStatus?.progressPercent}%"
+                        else -> "Processing"
+                    }
                     ReadinessBadge.NOT_PROCESSED -> null
                 }
                 if (badgeLabel != null) {
+                    val containerColor = when {
+                        isQueuedForWorker -> MaterialTheme.colorScheme.surfaceContainerHighest
+                        readinessBadge == ReadinessBadge.READY -> MaterialTheme.colorScheme.primaryContainer
+                        readinessBadge == ReadinessBadge.WORD_MUTE_READY -> MaterialTheme.colorScheme.secondaryContainer
+                        readinessBadge == ReadinessBadge.ANALYZING -> MaterialTheme.colorScheme.tertiaryContainer
+                        else -> MaterialTheme.colorScheme.surfaceVariant
+                    }
+                    val contentColor = when {
+                        isQueuedForWorker -> MaterialTheme.colorScheme.onSurfaceVariant
+                        readinessBadge == ReadinessBadge.READY -> MaterialTheme.colorScheme.onPrimaryContainer
+                        readinessBadge == ReadinessBadge.WORD_MUTE_READY -> MaterialTheme.colorScheme.onSecondaryContainer
+                        readinessBadge == ReadinessBadge.ANALYZING -> MaterialTheme.colorScheme.onTertiaryContainer
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                    }
                     Surface(
                         shape = RoundedCornerShape(6.dp),
-                        color = when (readinessBadge) {
-                            ReadinessBadge.READY -> MaterialTheme.colorScheme.primaryContainer
-                            ReadinessBadge.WORD_MUTE_READY -> MaterialTheme.colorScheme.secondaryContainer
-                            ReadinessBadge.ANALYZING -> MaterialTheme.colorScheme.tertiaryContainer
-                            ReadinessBadge.NOT_PROCESSED -> MaterialTheme.colorScheme.surfaceVariant
-                        }
+                        color = containerColor
                     ) {
-                        Text(
-                            text = badgeLabel,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                            style = Typography.labelSmall,
-                            color = when (readinessBadge) {
-                                ReadinessBadge.READY -> MaterialTheme.colorScheme.onPrimaryContainer
-                                ReadinessBadge.WORD_MUTE_READY -> MaterialTheme.colorScheme.onSecondaryContainer
-                                ReadinessBadge.ANALYZING -> MaterialTheme.colorScheme.onTertiaryContainer
-                                ReadinessBadge.NOT_PROCESSED -> MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(
+                            modifier = Modifier.padding(
+                                start = if (readinessBadge == ReadinessBadge.READY) 4.dp else 6.dp,
+                                end = 6.dp,
+                                top = 2.dp,
+                                bottom = 2.dp
+                            ),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            if (readinessBadge == ReadinessBadge.READY) {
+                                Icon(
+                                    painter = painterResource(R.drawable.ic_hushcast_monochrome),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp),
+                                    tint = contentColor
+                                )
                             }
-                        )
+                            Text(
+                                text = badgeLabel,
+                                style = Typography.labelSmall,
+                                color = contentColor
+                            )
+                        }
                     }
                 }
             }
@@ -154,12 +185,23 @@ fun MediaItemListItem(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 when (readinessBadge) {
                     ReadinessBadge.ANALYZING -> {
-                        CircularProgressIndicator(
-                            modifier = Modifier
-                                .padding(horizontal = 8.dp)
-                                .size(18.dp),
-                            strokeWidth = 2.dp
-                        )
+                        if (isQueuedForWorker) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = "Queued for HushPod worker",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp)
+                                    .size(18.dp)
+                            )
+                        } else {
+                            CircularProgressIndicator(
+                                modifier = Modifier
+                                    .padding(horizontal = 8.dp)
+                                    .size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        }
                     }
                     ReadinessBadge.READY -> Unit
                     ReadinessBadge.WORD_MUTE_READY,

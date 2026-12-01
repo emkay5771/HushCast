@@ -41,11 +41,17 @@ class DownloadManager {
                 app.hushpod.api.db.model.PodcastEpisodeDownloadState.DOWNLOADING.value
             )
             app.hushpod.api.download.DownloadTracker.update(episodeId, 0L, -1L, "Queued…")
-            if (forceReprocess) {
+            val willAnalyzeWithWorker =
+                downloadMethod == app.hushpod.automute.engine.DownloadAnalysisMethod.DESKTOP ||
+                    (downloadMethod == app.hushpod.automute.engine.DownloadAnalysisMethod.AUTO &&
+                        app.hushpod.automute.engine.HushCastPrefs.isWorkerActive(context))
+            if (forceReprocess || willAnalyzeWithWorker) {
                 runCatching {
                     val dao = app.hushpod.automute.storage.AutoMuteDatabase.getInstance(context).dao()
                     val current = dao.getStatus(episodeId)
-                    if (current?.badge != app.hushpod.automute.dsp.ReadinessBadge.ANALYZING.name) {
+                    val alreadyDone = !forceReprocess &&
+                        current?.badge == app.hushpod.automute.dsp.ReadinessBadge.READY.name
+                    if (!alreadyDone && current?.badge != app.hushpod.automute.dsp.ReadinessBadge.ANALYZING.name) {
                         dao.upsertStatus(
                             app.hushpod.automute.storage.EpisodeAnalysisStatusEntity(
                                 episodeId = episodeId,

@@ -1,3 +1,14 @@
+# HushPod v1.0.2
+
+## Improvements
+- **Clearer Up Next status badges**: Episodes now distinguish between **Queued** (waiting for a worker slot, with a clock icon), **Processing** (actively running with progress percentage and spinner), and **Hushed** (processed and ready, with the HushPod icon).
+- **Branding consistency**: Polished remaining notification channel names and setup messages for consistent HushPod branding.
+
+## Fixes
+- **Up Next loading feedback when queuing**: Fixed a race condition where replacing an existing download/worker job could briefly reset an episode's status badge back to unprocessed while waiting for a transfer slot.
+
+---
+
 # HushPod v1.0.1
 
 ## Fixes
