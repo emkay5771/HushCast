@@ -45,7 +45,7 @@ pytest
 
 ## Cloud Hosting (Modal Serverless GPU — Free Tier Friendly)
 
-If you want to run the companion worker in the cloud on a 24 GB `bf16` NVIDIA L4 GPU (`gpu="L4"` at `$0.80/hr`, `cpu=2.0`, `memory=10240`, GPU memory snapshots for `~1s` cold starts, `~75–96×` real-time, `~$0.012–$0.017`/hr of audio, scales to zero after `30s` idle, up to 2 concurrent containers, `~$30/month` free credit on [Modal](https://modal.com)), while still keeping local on-device Android and local Mac/LAN modes available:
+If you want to run the companion worker in the cloud on a 24 GB `bf16` NVIDIA GPU (`gpu=["A10G", "L4"]` — prefers A10G at `$1.10/hr` for 2× memory bandwidth and ~1.7× faster processing with L4 fallback at `$0.80/hr`, `cpu=2.0`, `memory=10240`, GPU memory snapshots for `~1s` cold starts, `~95–115×` real-time, `~$0.014–$0.020`/hr of audio, scales to zero after `30s` idle, up to 2 concurrent containers, `~$30/month` free credit on [Modal](https://modal.com)), while still keeping local on-device Android and local Mac/LAN modes available:
 
 ### 1. Prerequisites
 - A free [Modal](https://modal.com) account.

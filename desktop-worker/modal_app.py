@@ -454,7 +454,7 @@ def setup_models() -> None:
 
 @app.cls(
     image=gpu_image,
-    gpu="L4",
+    gpu=["A10G", "L4"],
     cpu=2.0,
     memory=10240,
     volumes={str(DATA_DIR): volume},
@@ -466,7 +466,7 @@ def setup_models() -> None:
     experimental_options={"enable_gpu_snapshot": True},
 )
 class GpuWorker:
-    """Dedicated L4 GPU worker (24 GB Ada bf16) with GPU memory snapshotting."""
+    """Dedicated A10G/L4 GPU worker (24 GB Ampere/Ada bf16) with GPU memory snapshotting."""
 
     @modal.enter(snap=True)
     def enter(self) -> None:
