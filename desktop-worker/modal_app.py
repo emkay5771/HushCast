@@ -454,19 +454,21 @@ def setup_models() -> None:
 
 @app.cls(
     image=gpu_image,
-    gpu=["L4", "A10G"],
-    cpu=4.0,
-    memory=16384,
+    gpu="L4",
+    cpu=2.0,
+    memory=10240,
     volumes={str(DATA_DIR): volume},
     secrets=[modal.Secret.from_name("hushpod-token")],
     max_containers=2,
     scaledown_window=30,
     timeout=1800,
+    enable_memory_snapshot=True,
+    experimental_options={"enable_gpu_snapshot": True},
 )
 class GpuWorker:
-    """Dedicated L4/A10G GPU worker (24 GB Ampere/Ada bf16) that warms up once per container."""
+    """Dedicated L4 GPU worker (24 GB Ada bf16) with GPU memory snapshotting."""
 
-    @modal.enter()
+    @modal.enter(snap=True)
     def enter(self) -> None:
         logging.basicConfig(
             level=logging.INFO,
@@ -519,6 +521,9 @@ class GpuWorker:
             "chatModelReady": self.backend.chat_model_ready(),
             "gpuName": gpu_name,
         }
+
+    @modal.enter(snap=False)
+    def post_restore(self) -> None:
         self._publish_gpu_health()
 
     @modal.exit()

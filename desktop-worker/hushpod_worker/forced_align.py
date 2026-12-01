@@ -190,6 +190,7 @@ class ForcedAligner:
         cancel_event: Optional[threading.Event] = None,
         min_score: float = MIN_WORD_SCORE,
         word_scores: Optional[list[float]] = None,
+        early_abort_min_fraction: Optional[float] = None,
     ) -> int:
         """
         Refines `words` timestamps in-place using CTC forced alignment grouped into
@@ -239,6 +240,12 @@ class ForcedAligner:
         jobs.sort(key=lambda j: j.e_idx - j.s_idx, reverse=True)
 
         refined = 0
+        attempted = 0
+        total_alignable_jobs = sum(len(j.norm_pairs) for j in jobs)
+        max_misses: Optional[int] = None
+        if early_abort_min_fraction is not None and 0.0 < early_abort_min_fraction <= 1.0 and total_alignable_jobs > 0:
+            required = int(total_alignable_jobs * early_abort_min_fraction)
+            max_misses = total_alignable_jobs - required
         scores_log: list[float] = []
         internal_scores = word_scores if word_scores is not None else [-1.0] * len(words)
         ctc_hits: list[WordDto] = []
@@ -278,6 +285,7 @@ class ForcedAligner:
                     refined += _apply_spans(
                         words, job.norm_pairs, spans_list, job.chunk_s, ratio, min_score, scores_log, internal_scores
                     )
+                    attempted += len(job.norm_pairs)
                     if scan_ctc:
                         ctc_hits.extend(
                             scan_ctc_profanity(em_cpu, self._labels, job.chunk_s, ratio)
@@ -285,6 +293,18 @@ class ForcedAligner:
                 except Exception:
                     logger.debug("MMS_FA window alignment skipped", exc_info=True)
                     continue
+
+            if max_misses is not None and (attempted - refined) > max_misses:
+                logger.info(
+                    "MMS_FA early-abort after %d/%d alignable words (%d aligned, %d missed > max %d) in %.2fs",
+                    attempted,
+                    total_alignable_jobs,
+                    refined,
+                    attempted - refined,
+                    max_misses,
+                    time.monotonic() - t_fa,
+                )
+                break
 
         if ctc_hits:
             n_ctc = _apply_ctc_profanity_hits(words, ctc_hits, internal_scores, segments=segments)

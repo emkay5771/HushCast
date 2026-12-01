@@ -1317,7 +1317,11 @@ class LocalMlBackend:
                     )
                     n_alignable = count_alignable_words(f_words)
                     n_aligned = self._forced_aligner.align_words(
-                        pcm_16k, f_segments, f_words, cancel_event=cancel_event
+                        pcm_16k,
+                        f_segments,
+                        f_words,
+                        cancel_event=cancel_event,
+                        early_abort_min_fraction=FEED_ALIGN_MIN_FRACTION,
                     )
                     if cancel_event is not None and cancel_event.is_set():
                         raise RuntimeError("Job cancelled")
