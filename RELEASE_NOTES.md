@@ -1,3 +1,11 @@
+# HushPod v1.0.1
+
+## Fixes
+- **Queued loading status for 3+ concurrent episodes**: Episodes waiting in the download/reprocess queue beyond the 2-slot transfer limit now immediately show `"Queued…"` and a loading indicator instead of appearing idle until a slot opens.
+- **Parakeet ASR speech-gap recovery**: Cloud worker now defaults NeMo Parakeet TDT to `float32` with 30 s chunks and automatically detects and recovers multi-second speech-gap dropouts (with `faster-whisper` fallback).
+
+---
+
 # HushPod v1.0.0
 
 > [!IMPORTANT]
