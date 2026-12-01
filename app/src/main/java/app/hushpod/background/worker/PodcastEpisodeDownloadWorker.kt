@@ -442,6 +442,7 @@ class PodcastEpisodeDownloadWorker(
             context: Context,
             episodeId: String
         ) {
+            app.hushpod.api.download.DownloadTracker.clear(episodeId)
             WorkManager
                 .getInstance(context)
                 .cancelUniqueWork(generateUniqueWorkName(episodeId))

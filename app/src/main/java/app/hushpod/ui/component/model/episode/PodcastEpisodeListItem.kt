@@ -383,8 +383,14 @@ fun PodcastEpisodeListItem(
                     when {
                         isDownloading -> {
                             val pct = downloadProgress?.percent
+                            val label = downloadProgress?.sourceLabel.orEmpty()
+                            val statusText = when {
+                                label.isNotBlank() && (downloadProgress?.totalBytes ?: -1L) <= 0L -> label
+                                pct != null && pct >= 0 -> "Downloading $pct%"
+                                else -> "Downloading…"
+                            }
                             Text(
-                                text = if (pct != null && pct >= 0) "Downloading $pct%" else "Downloading…",
+                                text = statusText,
                                 style = MaterialTheme.typography.labelMedium,
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.primary,

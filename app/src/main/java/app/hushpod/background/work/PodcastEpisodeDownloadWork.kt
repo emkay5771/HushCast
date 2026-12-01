@@ -73,6 +73,9 @@ class PodcastEpisodeDownloadWork(
         var stateHandled = false
 
         try {
+            DownloadTracker.update(episodeId, 0L, -1L, "Queued…")
+            db.podcastEpisodeDownloads()
+                .setState(episodeId, PodcastEpisodeDownloadState.DOWNLOADING.value)
             return transferSemaphore.withPermit {
                 onSlotAcquired?.let { runCatching { it() } }
                 val existingStatus = runCatching {

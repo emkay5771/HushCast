@@ -35,11 +35,27 @@ class DownloadManager {
             val existing = db.podcastEpisodeDownloads().getSync(episodeId)
             if (existing == null) {
                 db.podcastEpisodeDownloads().add(episodeId)
-            } else if (existing.state == app.hushpod.api.db.model.PodcastEpisodeDownloadState.FAILED.value) {
-                db.podcastEpisodeDownloads().setState(
-                    episodeId,
-                    app.hushpod.api.db.model.PodcastEpisodeDownloadState.NOT_DOWNLOADED.value
-                )
+            }
+            db.podcastEpisodeDownloads().setState(
+                episodeId,
+                app.hushpod.api.db.model.PodcastEpisodeDownloadState.DOWNLOADING.value
+            )
+            app.hushpod.api.download.DownloadTracker.update(episodeId, 0L, -1L, "Queued…")
+            if (forceReprocess) {
+                runCatching {
+                    val dao = app.hushpod.automute.storage.AutoMuteDatabase.getInstance(context).dao()
+                    val current = dao.getStatus(episodeId)
+                    if (current?.badge != app.hushpod.automute.dsp.ReadinessBadge.ANALYZING.name) {
+                        dao.upsertStatus(
+                            app.hushpod.automute.storage.EpisodeAnalysisStatusEntity(
+                                episodeId = episodeId,
+                                badge = app.hushpod.automute.dsp.ReadinessBadge.ANALYZING.name,
+                                progressPercent = 0,
+                                stageLabel = "Queued…"
+                            )
+                        )
+                    }
+                }
             }
 
             PodcastEpisodeDownloadWorker.enqueueDownload(
