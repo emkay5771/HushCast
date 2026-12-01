@@ -459,8 +459,8 @@ def setup_models() -> None:
     memory=10240,
     volumes={str(DATA_DIR): volume},
     secrets=[modal.Secret.from_name("hushpod-token")],
-    max_containers=2,
-    scaledown_window=30,
+    max_containers=1,
+    scaledown_window=15,
     timeout=1800,
     enable_memory_snapshot=True,
     experimental_options={"enable_gpu_snapshot": True},
@@ -1110,6 +1110,15 @@ def fastapi_app():
             "heartbeatAt": now,
         }
         await _dict_put_async(job_dict, job_id, initial)
+        try:
+            stats = await _gpu_queue_stats()
+            pending = (stats.get("backlog", 0) if stats else 0) + (stats.get("num_total_runners", 0) if stats else 0) + 1
+            target_max = 2 if pending >= 4 else 1
+            update_fn = getattr(GpuWorker().run_job, "update_autoscaler", None)
+            if callable(update_fn):
+                await _call_maybe_async(update_fn, max_containers=target_max)
+        except Exception:
+            pass
         call = await _call_maybe_async(GpuWorker().run_job.spawn, job_id, req.model_dump())
         call_id = getattr(call, "object_id", None)
         if call_id:

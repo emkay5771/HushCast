@@ -45,7 +45,7 @@ pytest
 
 ## Cloud Hosting (Modal Serverless GPU — Free Tier Friendly)
 
-If you want to run the companion worker in the cloud on a 24 GB `bf16` NVIDIA GPU (`gpu=["A10G", "L4"]` — prefers A10G at `$1.10/hr` for 2× memory bandwidth and ~1.7× faster processing with L4 fallback at `$0.80/hr`, `cpu=2.0`, `memory=10240`, GPU memory snapshots for `~1s` cold starts, `~95–115×` real-time, `~$0.014–$0.020`/hr of audio, scales to zero after `30s` idle, up to 2 concurrent containers, `~$30/month` free credit on [Modal](https://modal.com)), while still keeping local on-device Android and local Mac/LAN modes available:
+If you want to run the companion worker in the cloud on a 24 GB `bf16` NVIDIA GPU (`gpu=["A10G", "L4"]` — prefers A10G at `$1.10/hr` for 2× memory bandwidth and ~1.7× faster processing with L4 fallback at `$0.80/hr`, `cpu=2.0`, `memory=10240`, GPU memory snapshots for `~1–10s` cold starts, `~95–115×` real-time, `~$0.016–$0.020`/hr of audio, scales to zero after `15s` idle, dynamically scales from 1 to 2 concurrent containers when 4+ jobs are queued, `~$30/month` free credit on [Modal](https://modal.com)), while still keeping local on-device Android and local Mac/LAN modes available:
 
 ### 1. Prerequisites
 - A free [Modal](https://modal.com) account.
@@ -139,7 +139,7 @@ On your phone:
   uv run modal deploy modal_app.py
   ```
   You can also run `uv run modal secret list` to confirm `hushpod-token` is in the active environment.
-- **Cold starts (scale-to-zero + GPU memory snapshots):** To save credits, Modal scales the GPU container down after 30 seconds of idle time (`scaledown_window=30`). With GPU memory snapshots enabled (`enable_memory_snapshot=True`), models are snapshotted once after deploy and subsequent cold starts restore in ~1–2 seconds instead of ~40–50 seconds.
+- **Cold starts (scale-to-zero + GPU memory snapshots):** To save credits, Modal scales the GPU container down after 15 seconds of idle time (`scaledown_window=15`). With GPU memory snapshots enabled (`enable_memory_snapshot=True`), models are snapshotted once after deploy and subsequent cold starts restore in ~1–10 seconds instead of ~45–55 seconds.
 - **Auto-deploy via GitHub Actions:** Pushing changes under `desktop-worker/` to `main` automatically deploys to Modal via [`.github/workflows/deploy-modal.yml`](../.github/workflows/deploy-modal.yml) once you add **`MODAL_TOKEN_ID`** and **`MODAL_TOKEN_SECRET`** (from [Modal Settings → API Tokens](https://modal.com/settings/tokens)) to your GitHub repository's **Settings → Secrets and variables → Actions**. After deploying, the workflow runs `hushpod-worker health-check` against the deployed URL. It uses the optional **`MODAL_WORKER_URL`** secret if you set one, otherwise the URL printed by `modal deploy`; if neither is available the check is skipped with a warning.
 - **Updating the worker manually:** After pulling new changes (`git pull origin main`), re-run `uv run modal deploy modal_app.py` inside `desktop-worker/`.
 - **Optional LLM Chat / Summaries:** `Qwen2.5-3B-Instruct-Q4_K_M.gguf` is downloaded automatically by `setup_models`; to use a different instruct GGUF on Modal, place it in `/data/models/` inside the `hushpod-data` volume and set `HUSHPOD_CHAT_MODEL`.
