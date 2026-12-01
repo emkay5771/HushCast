@@ -1383,10 +1383,32 @@ class LocalMlBackend:
                         def _on_pk_chunk(frac: float) -> None:
                             tr_progress.segment(frac * duration_sec)
 
+                        fw_gap_decoder = None
+
+                        def _pk_gap_fallback(start_s: float, end_s: float) -> list[WordDto]:
+                            nonlocal fw_gap_decoder
+                            if fw_gap_decoder is None:
+                                fw_gap_decoder = _make_fw_window_decoder(
+                                    self._get_faster_whisper_pipeline().model,
+                                    pcm_16k,
+                                    lang,
+                                    16000,
+                                )
+                            return [
+                                WordDto(
+                                    start=round(start_s + float(w.start), 3),
+                                    end=round(start_s + float(w.end), 3),
+                                    text=w.text.strip(),
+                                )
+                                for w in fw_gap_decoder(start_s, end_s, "")
+                                if w.text.strip()
+                            ]
+
                         words, segments = self._parakeet.transcribe(
                             pcm_16k,
                             cancel_event=cancel_event,
                             on_chunk_progress=_on_pk_chunk,
+                            gap_fallback=_pk_gap_fallback,
                         )
                     elif self._should_use_faster_whisper():
                         fw_pipe = self._get_faster_whisper_pipeline()

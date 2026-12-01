@@ -40,8 +40,15 @@ DEFAULT_MLX_MODEL = "mlx-community/parakeet-tdt-0.6b-v3"
 
 DEFAULT_CHUNK_SEC = 300.0
 DEFAULT_OVERLAP_SEC = 5.0
-DEFAULT_NEMO_CHUNK_SEC = 60.0
-DEFAULT_NEMO_OVERLAP_SEC = 4.0
+DEFAULT_NEMO_CHUNK_SEC = 30.0
+DEFAULT_NEMO_OVERLAP_SEC = 3.0
+
+GAP_RECOVERY_MIN_SEC = 6.0
+GAP_RECOVERY_RMS_THRESHOLD = 0.015
+GAP_RECOVERY_MIN_ACTIVE_FRAC = 0.25
+GAP_RECOVERY_MIN_ACTIVE_SEC = 2.0
+GAP_RECOVERY_SUBWIN_SEC = 20.0
+GAP_RECOVERY_SUBWIN_OVERLAP_SEC = 2.0
 
 
 def is_parakeet_language(lang: str) -> bool:
@@ -239,6 +246,64 @@ def merge_chunk_words(
             all_words.append(_ensure_leading_space(w, bool(all_words)))
 
 
+
+def find_speech_gaps(
+    pcm_16k: np.ndarray,
+    words: Sequence[WordDto],
+    *,
+    min_gap_sec: float = GAP_RECOVERY_MIN_SEC,
+    rms_threshold: float = GAP_RECOVERY_RMS_THRESHOLD,
+    min_active_frac: float = GAP_RECOVERY_MIN_ACTIVE_FRAC,
+    min_active_sec: float = GAP_RECOVERY_MIN_ACTIVE_SEC,
+    sr: int = 16000,
+    window_start_s: float = 0.0,
+    window_end_s: Optional[float] = None,
+) -> list[tuple[float, float]]:
+    """
+    Finds time spans >= `min_gap_sec` with no transcribed words where the 16 kHz PCM
+    contains speech-level energy (not silence). Used to detect Parakeet TDT blank-collapse
+    dropouts so they can be re-transcribed cleanly.
+    """
+    total_dur = len(pcm_16k) / float(sr)
+    win_s = max(0.0, float(window_start_s))
+    win_e = min(total_dur, float(window_end_s) if window_end_s is not None else total_dur)
+    if win_e - win_s < min_gap_sec:
+        return []
+
+    scoped = [w for w in words if w.end > win_s and w.start < win_e]
+    candidates: list[tuple[float, float]] = []
+    if not scoped:
+        candidates.append((win_s, win_e))
+    else:
+        if scoped[0].start - win_s >= min_gap_sec:
+            candidates.append((win_s, scoped[0].start))
+        for i in range(1, len(scoped)):
+            gs = scoped[i - 1].end
+            ge = scoped[i].start
+            if ge - gs >= min_gap_sec:
+                candidates.append((gs, ge))
+        if win_e - scoped[-1].end >= min_gap_sec:
+            candidates.append((scoped[-1].end, win_e))
+
+    frame_len = max(1, int(round(0.1 * sr)))  # 100 ms frames
+    speech_gaps: list[tuple[float, float]] = []
+    for gs, ge in candidates:
+        s_idx = max(0, int(round(gs * sr)))
+        e_idx = min(len(pcm_16k), int(round(ge * sr)))
+        seg = pcm_16k[s_idx:e_idx]
+        n_frames = len(seg) // frame_len
+        if n_frames <= 0:
+            continue
+        frames = seg[: n_frames * frame_len].reshape(n_frames, frame_len)
+        frame_rms = np.sqrt(np.mean(frames.astype(np.float32) ** 2, axis=1))
+        active_frames = int(np.sum(frame_rms >= rms_threshold))
+        active_sec = active_frames * 0.1
+        active_frac = active_frames / float(n_frames)
+        if active_frac >= min_active_frac and active_sec >= min_active_sec:
+            speech_gaps.append((round(gs, 3), round(ge, 3)))
+    return speech_gaps
+
+
 class ParakeetTranscriber:
     """Lazy-loading wrapper around onnx-asr or parakeet-mlx for NVIDIA Parakeet TDT 0.6B."""
 
@@ -293,9 +358,14 @@ class ParakeetTranscriber:
                 if torch.cuda.is_available():
                     cc = torch.cuda.get_device_capability(0)
                     vram_gb = torch.cuda.get_device_properties(0).total_memory / (1024 ** 3)
-                    # Ampere+ (cc >= 8) uses bf16 autocast; Turing/T4 (cc < 8) uses fp32 to avoid
-                    # FastConformer fp16 NaN overflow.
-                    dtype = torch.bfloat16 if cc[0] >= 8 else torch.float32
+                    # Default to fp32 for Parakeet TDT stability (bf16 autocast + batched TDT can
+                    # trigger blank-collapse dropouts on acoustic/loudness transitions). Set
+                    # HUSHCAST_PARAKEET_DTYPE=bf16 to opt into bf16 on Ampere+.
+                    env_dtype = os.environ.get("HUSHCAST_PARAKEET_DTYPE", "").strip().lower()
+                    if env_dtype in ("bf16", "bfloat16") and cc[0] >= 8:
+                        dtype = torch.bfloat16
+                    else:
+                        dtype = torch.float32
                     asr_model = asr_model.cuda()
                     self._nemo_dtype = dtype
                     env_bs = os.environ.get("HUSHCAST_PARAKEET_BATCH_SIZE", "").strip()
@@ -526,6 +596,150 @@ class ParakeetTranscriber:
 
         return flat_words
 
+    def _transcribe_single_window(self, chunk: np.ndarray, chunk_start_s: float) -> list[WordDto]:
+        """Re-transcribes a single audio slice (batch_size=1, fp32 for NeMo) for gap recovery."""
+        if self._runtime == "nemo":
+            import torch
+
+            arr = np.ascontiguousarray(chunk, dtype=np.float32)
+            with torch.inference_mode():
+                hyps = self._model.transcribe(
+                    [arr],
+                    batch_size=1,
+                    timestamps=True,
+                    verbose=False,
+                )
+            if isinstance(hyps, tuple):
+                hyps = hyps[0]
+            if not hyps:
+                return []
+            return self._nemo_hyp_to_words(hyps[0], chunk_start_s, len(arr) / 16000.0)
+        if self._runtime == "mlx":
+            return self._transcribe_chunk_mlx(chunk, chunk_start_s)
+        return self._transcribe_chunk_onnx(chunk, chunk_start_s)
+
+    def _recover_speech_gaps(
+        self,
+        pcm_16k: np.ndarray,
+        flat_words: list[WordDto],
+        *,
+        cancel_event: Optional[threading.Event] = None,
+        gap_fallback: Optional[Callable[[float, float], list[WordDto]]] = None,
+    ) -> list[WordDto]:
+        """
+        Detects multi-second spans where PCM has speech energy but Parakeet emitted no words
+        (TDT blank-collapse) and recovers them via shifted single-window fp32 retries, with an
+        optional fallback decoder (e.g. faster-whisper) if a stubborn gap remains.
+        """
+        sr = 16000
+        total_dur = len(pcm_16k) / float(sr)
+        gaps = find_speech_gaps(pcm_16k, flat_words, sr=sr)
+        if not gaps:
+            return flat_words
+
+        recovered_all: list[WordDto] = []
+        nemo_recovered = 0
+        fallback_recovered = 0
+
+        for gs, ge in gaps:
+            if cancel_event is not None and cancel_event.is_set():
+                raise RuntimeError("Job cancelled")
+
+            win_s = max(0.0, gs - 1.0)
+            win_e = min(total_dur, ge + 1.0)
+            sub_words: list[WordDto] = []
+            cur_s = win_s
+            while cur_s < win_e - 0.25:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise RuntimeError("Job cancelled")
+                cur_e = min(win_e, cur_s + GAP_RECOVERY_SUBWIN_SEC)
+                s_idx = max(0, int(round(cur_s * sr)))
+                e_idx = min(len(pcm_16k), int(round(cur_e * sr)))
+                if e_idx - s_idx >= sr // 2:
+                    sub_pcm = np.ascontiguousarray(pcm_16k[s_idx:e_idx], dtype=np.float32)
+                    c_words = self._transcribe_single_window(sub_pcm, cur_s)
+                    if not sub_words:
+                        for w in c_words:
+                            sub_words.append(_ensure_leading_space(w, bool(sub_words)))
+                    else:
+                        merge_chunk_words(
+                            sub_words,
+                            c_words,
+                            chunk_start_s=cur_s,
+                            overlap_s=GAP_RECOVERY_SUBWIN_OVERLAP_SEC,
+                        )
+                if cur_e >= win_e:
+                    break
+                cur_s = max(cur_s + 1.0, cur_e - GAP_RECOVERY_SUBWIN_OVERLAP_SEC)
+
+            kept = [
+                w for w in sub_words
+                if gs <= 0.5 * (w.start + w.end) <= ge and w.text.strip()
+            ]
+            nemo_recovered += len(kept)
+
+            # If Parakeet's own shifted retry still left a speech gap inside [gs, ge],
+            # invoke the optional fallback decoder (e.g. faster-whisper) on just the remainder.
+            if gap_fallback is not None:
+                rem_gaps = find_speech_gaps(
+                    pcm_16k,
+                    kept,
+                    sr=sr,
+                    window_start_s=gs,
+                    window_end_s=ge,
+                )
+                for r_gs, r_ge in rem_gaps:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise RuntimeError("Job cancelled")
+                    fb_s = max(0.0, r_gs - 0.5)
+                    fb_e = min(total_dur, r_ge + 0.5)
+                    try:
+                        fb_words = gap_fallback(fb_s, fb_e) or []
+                    except Exception:
+                        logger.warning("Gap fallback decoder failed for %.1f-%.1fs", r_gs, r_ge, exc_info=True)
+                        fb_words = []
+                    fb_kept = [
+                        w for w in fb_words
+                        if r_gs <= 0.5 * (w.start + w.end) <= r_ge and w.text.strip()
+                    ]
+                    fallback_recovered += len(fb_kept)
+                    kept.extend(fb_kept)
+
+            recovered_all.extend(kept)
+
+        # Deduplicate recovered words against nearby original words at gap boundaries
+        # (a ±1s retry window can re-emit a boundary word with a slightly shifted midpoint).
+        deduped_recovered: list[WordDto] = []
+        for rw in recovered_all:
+            r_tok = _norm_word_token(rw.text)
+            if r_tok and any(
+                (abs(ow.start - rw.start) <= 0.45 or abs(ow.end - rw.end) <= 0.45)
+                and _norm_word_token(ow.text) == r_tok
+                for ow in flat_words
+            ):
+                continue
+            deduped_recovered.append(rw)
+
+        if not deduped_recovered:
+            return flat_words
+
+        merged = list(flat_words) + deduped_recovered
+        merged.sort(key=lambda w: (w.start, w.end))
+        out: list[WordDto] = []
+        for w in merged:
+            txt = w.text.strip()
+            if not txt:
+                continue
+            out.append(WordDto(start=w.start, end=w.end, text=(" " + txt) if out else txt))
+        logger.info(
+            "Recovered %d missing words across %d speech gap(s) (parakeet_retry=%d, fallback=%d)",
+            len(deduped_recovered),
+            len(gaps),
+            nemo_recovered,
+            fallback_recovered,
+        )
+        return out
+
     def transcribe(
         self,
         pcm_16k: np.ndarray,
@@ -534,6 +748,7 @@ class ParakeetTranscriber:
         overlap_sec: float = DEFAULT_OVERLAP_SEC,
         cancel_event: Optional[threading.Event] = None,
         on_chunk_progress: Optional[Callable[[float], None]] = None,
+        gap_fallback: Optional[Callable[[float, float], list[WordDto]]] = None,
     ) -> tuple[list[WordDto], list[SegmentDto]]:
         """
         Transcribes 16 kHz mono float32 PCM in overlapped chunks and returns
@@ -578,6 +793,15 @@ class ParakeetTranscriber:
                 if end >= total_samples:
                     break
                 pos += step_samples
+
+        gapfill_env = os.environ.get("HUSHCAST_PARAKEET_GAPFILL", "1").strip().lower()
+        if gapfill_env not in ("0", "false", "no", "off"):
+            flat_words = self._recover_speech_gaps(
+                pcm_16k,
+                flat_words,
+                cancel_event=cancel_event,
+                gap_fallback=gap_fallback,
+            )
 
         for i in range(len(flat_words) - 1):
             if flat_words[i + 1].start > flat_words[i].start and flat_words[i].end > flat_words[i + 1].start:

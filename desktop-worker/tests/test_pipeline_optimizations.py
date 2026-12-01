@@ -8,6 +8,7 @@ import pytest
 
 from hushpod_worker.asr_parakeet import (
     ParakeetTranscriber,
+    find_speech_gaps,
     is_parakeet_language,
     merge_chunk_words,
     tokens_to_words,
@@ -196,3 +197,108 @@ def test_modal_staged_sha256_skips_gpu_download(tmp_path: Path, monkeypatch) -> 
     )
     assert jobs["job-staged-1"]["state"] == "READY"
     assert jobs["job-staged-1"]["fileSha256"] == sha
+
+
+def test_find_speech_gaps_detects_speech_and_ignores_silence() -> None:
+    sr = 16000
+    pcm = np.zeros(sr * 30, dtype=np.float32)
+    # Put speech-level signal in 2.0-11.0 s, leave 12.0-22.0 s silent, speech again in 23.0-29.5 s
+    t1 = np.arange(sr * 9, dtype=np.float32) / sr
+    pcm[sr * 2 : sr * 11] = 0.12 * np.sin(2 * np.pi * 440.0 * t1)
+    t2 = np.arange(int(sr * 6.5), dtype=np.float32) / sr
+    pcm[sr * 23 : int(sr * 29.5)] = 0.12 * np.sin(2 * np.pi * 440.0 * t2)
+
+    words = [
+        WordDto(start=0.5, end=1.5, text="Intro"),
+        WordDto(start=11.5, end=12.0, text="Middle"),
+        WordDto(start=22.0, end=22.5, text="After"),
+    ]
+    gaps = find_speech_gaps(pcm, words, min_gap_sec=6.0)
+    # 1.5-11.5 has speech (detected), 12.0-22.0 is silent (ignored), 22.5-30.0 has speech (detected)
+    assert len(gaps) == 2
+    assert gaps[0] == (pytest.approx(1.5), pytest.approx(11.5))
+    assert gaps[1] == (pytest.approx(22.5), pytest.approx(30.0))
+
+
+def test_parakeet_recover_speech_gaps_uses_retry_and_fallback() -> None:
+    sr = 16000
+    t = np.arange(sr * 25, dtype=np.float32) / sr
+    pcm = 0.10 * np.sin(2 * np.pi * 300.0 * t)
+
+    pk = ParakeetTranscriber()
+    pk._model = object()
+    pk._runtime = "onnx"
+
+    # Initial pass drops 2.0-12.0 s and 13.5-23.5 s
+    def _fake_chunk(chunk: np.ndarray, chunk_start_s: float) -> list[WordDto]:
+        return [
+            WordDto(start=0.5, end=1.0, text="Start."),
+            WordDto(start=12.5, end=13.0, text="Middle."),
+            WordDto(start=24.0, end=24.5, text="End."),
+        ]
+
+    # Single-window retry recovers the first gap (1.0-12.5), but still returns blank for the second gap
+    retry_calls: list[float] = []
+
+    def _fake_single(chunk: np.ndarray, chunk_start_s: float) -> list[WordDto]:
+        retry_calls.append(chunk_start_s)
+        if chunk_start_s < 10.0:
+            return [
+                WordDto(start=4.0, end=4.5, text="Recovered"),
+                WordDto(start=7.5, end=8.0, text=" by"),
+                WordDto(start=10.5, end=11.0, text=" retry."),
+            ]
+        return []
+
+    fallback_calls: list[tuple[float, float]] = []
+
+    def _fake_fallback(start_s: float, end_s: float) -> list[WordDto]:
+        fallback_calls.append((start_s, end_s))
+        return [
+            WordDto(start=16.0, end=16.5, text="Fallback"),
+            WordDto(start=19.5, end=20.0, text=" words."),
+        ]
+
+    pk._transcribe_chunk_onnx = _fake_chunk  # type: ignore[method-assign]
+    pk._transcribe_single_window = _fake_single  # type: ignore[method-assign]
+
+    words, segments = pk.transcribe(pcm, chunk_sec=30.0, overlap_sec=3.0, gap_fallback=_fake_fallback)
+    assert len(retry_calls) == 2
+    assert len(fallback_calls) == 1
+    assert [w.text for w in words] == ["Start.", "Recovered", "by", "retry.", "Middle.", "Fallback", "words.", "End."]
+    assert len(segments) >= 3
+
+
+def test_parakeet_recover_speech_gaps_dedups_boundary_and_respects_env(monkeypatch) -> None:
+    sr = 16000
+    t = np.arange(sr * 15, dtype=np.float32) / sr
+    pcm = 0.10 * np.sin(2 * np.pi * 300.0 * t)
+
+    pk = ParakeetTranscriber()
+    pk._model = object()
+    pk._runtime = "onnx"
+
+    def _fake_chunk(chunk: np.ndarray, chunk_start_s: float) -> list[WordDto]:
+        return [
+            WordDto(start=0.5, end=1.0, text="Sponsor."),
+            WordDto(start=12.0, end=12.5, text="Next."),
+        ]
+
+    # Retry re-emits "sponsor" at (0.7, 1.32) -> midpoint 1.01 >= 1.0, plus "Next" at (11.7, 12.28) -> midpoint 11.99 <= 12.0
+    def _fake_single(chunk: np.ndarray, chunk_start_s: float) -> list[WordDto]:
+        return [
+            WordDto(start=0.7, end=1.32, text="sponsor"),
+            WordDto(start=5.0, end=5.5, text=" Missing"),
+            WordDto(start=11.7, end=12.28, text=" next"),
+        ]
+
+    pk._transcribe_chunk_onnx = _fake_chunk  # type: ignore[method-assign]
+    pk._transcribe_single_window = _fake_single  # type: ignore[method-assign]
+
+    words, _ = pk.transcribe(pcm, chunk_sec=30.0, overlap_sec=3.0)
+    assert [w.text for w in words] == ["Sponsor.", "Missing", "Next."]
+
+    monkeypatch.setenv("HUSHCAST_PARAKEET_GAPFILL", "0")
+    words_off, _ = pk.transcribe(pcm, chunk_sec=30.0, overlap_sec=3.0)
+    assert [w.text for w in words_off] == ["Sponsor.", "Next."]
+
