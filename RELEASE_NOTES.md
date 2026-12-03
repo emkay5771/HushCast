@@ -1,3 +1,11 @@
+# HushPod v1.0.5
+
+## Improvements
+- **Updated HushPod iconography**: Replaced the legacy Podium notification and attribution icon with the new HushPod monochrome icon across Settings, Android Auto, media playback controls, and notifications.
+- **Branding consistency**: Updated OPML export titles and gPodder/Nextcloud sync device names and User-Agent headers to use HushPod branding, and removed unused legacy icon assets.
+
+---
+
 # HushPod v1.0.4
 
 ## Improvements

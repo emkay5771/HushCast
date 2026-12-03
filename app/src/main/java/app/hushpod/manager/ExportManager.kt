@@ -31,7 +31,7 @@ class ExportManager(
         val opmlFile = OpmlFile(
             version = "2.0",
             head = OpmlHead(
-                title = "podium Subscriptions",
+                title = "HushPod Subscriptions",
                 dateCreated = dateCreated
             ),
             body = OpmlBody(

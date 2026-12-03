@@ -33,9 +33,9 @@ class NextcloudGpodderClient(
             val os = "Android ${Build.VERSION.RELEASE}"
             val model = Build.MODEL
 
-            val github = "https://github.com/aimok04/podium"
+            val github = "https://github.com/emkay5771/HushPod"
 
-            header(HttpHeaders.USER_AGENT, "podium/$appVersion ($os; $model; +$github)")
+            header(HttpHeaders.USER_AGENT, "HushPod/$appVersion ($os; $model; +$github)")
             basicAuth(username, password)
         }
 
