@@ -93,6 +93,7 @@ jobs:
         run: ./gradlew :app:bundlePlayRelease
 
       - name: Collect AAB, mapping.txt, and native debug symbols
+        id: collect
         if: env.HAS_KEYSTORE == 'true'
         env:
           HAS_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' }}
@@ -102,6 +103,9 @@ jobs:
           cp app/build/outputs/mapping/playRelease/mapping.txt dist-play/mapping.txt
           if [ -f app/build/outputs/native-debug-symbols/playRelease/native-debug-symbols.zip ]; then
             cp app/build/outputs/native-debug-symbols/playRelease/native-debug-symbols.zip dist-play/native-debug-symbols.zip
+            echo "debug_symbols=dist-play/native-debug-symbols.zip" >> "$GITHUB_OUTPUT"
+          else
+            echo "debug_symbols=" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Upload Play Store AAB & symbol artifacts
@@ -143,7 +147,7 @@ jobs:
           packageName: app.hushpod
           releaseFiles: dist-play/*.aab
           mappingFile: dist-play/mapping.txt
-          debugSymbols: dist-play/native-debug-symbols.zip
+          debugSymbols: ${{ steps.collect.outputs.debug_symbols }}
           track: ${{ inputs.track || 'alpha' }}
           status: ${{ inputs.status || 'draft' }}
           whatsNewDirectory: whatsnew
