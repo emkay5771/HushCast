@@ -13,6 +13,8 @@ android {
         version = release(37)
     }
 
+    ndkVersion = "27.2.12479018"
+
     dependenciesInfo {
         // Disables dependency metadata when building APKs.
         includeInApk = false
