@@ -5,6 +5,23 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
+    inputs:
+      track:
+        description: 'Google Play track'
+        type: choice
+        default: 'alpha'
+        options:
+          - alpha
+          - internal
+          - beta
+          - production
+      status:
+        description: 'Release status'
+        type: choice
+        default: 'draft'
+        options:
+          - draft
+          - completed
 
 permissions:
   contents: read
@@ -95,3 +112,38 @@ jobs:
         with:
           name: hushpod-play-aab
           path: dist-play/*
+
+      - name: Prepare Play Store release notes
+        if: env.HAS_PLAY_SA == 'true' && env.HAS_KEYSTORE == 'true'
+        env:
+          HAS_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' }}
+          HAS_PLAY_SA: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON != '' }}
+        run: |
+          mkdir -p whatsnew
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [ -f RELEASE_NOTES.md ]; then
+            awk -v ver="$VERSION" '
+              $0 ~ "^## \\[?" ver "\\]?" { found=1; next }
+              found && /^## / { exit }
+              found { print }
+            ' RELEASE_NOTES.md | head -c 490 > whatsnew/whatsnew-en-US || true
+          fi
+          if [ ! -s whatsnew/whatsnew-en-US ]; then
+            echo "Bug fixes and improvements." > whatsnew/whatsnew-en-US
+          fi
+
+      - name: Upload AAB to Google Play
+        if: env.HAS_PLAY_SA == 'true' && env.HAS_KEYSTORE == 'true'
+        env:
+          HAS_KEYSTORE: ${{ secrets.SIGNING_KEYSTORE_BASE64 != '' }}
+          HAS_PLAY_SA: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON != '' }}
+        uses: r0adkll/upload-google-play@v1
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.GOOGLE_PLAY_SERVICE_ACCOUNT_JSON }}
+          packageName: app.hushpod
+          releaseFiles: dist-play/*.aab
+          mappingFile: dist-play/mapping.txt
+          debugSymbols: dist-play/native-debug-symbols.zip
+          track: ${{ inputs.track || 'alpha' }}
+          status: ${{ inputs.status || 'draft' }}
+          whatsNewDirectory: whatsnew
