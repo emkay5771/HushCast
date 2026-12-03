@@ -82,6 +82,7 @@
     <string name="oobe_preset_balanced">Equilibrado</string>
     <string name="oobe_preset_ads_only">Solo anuncios</string>
     <string name="oobe_filter_profanity">Palabrotas</string>
+    <string name="oobe_filter_see_muted">Ver qué se silencia</string>
     <string name="oobe_level_off">No</string>
     <string name="oobe_level_light">Leve</string>
     <string name="oobe_level_standard">Estándar</string>

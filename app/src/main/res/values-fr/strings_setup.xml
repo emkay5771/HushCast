@@ -82,6 +82,7 @@
     <string name="oobe_preset_balanced">Équilibré</string>
     <string name="oobe_preset_ads_only">Publicités seules</string>
     <string name="oobe_filter_profanity">Grossièretés</string>
+    <string name="oobe_filter_see_muted">Voir ce qui est coupé</string>
     <string name="oobe_level_off">Non</string>
     <string name="oobe_level_light">Léger</string>
     <string name="oobe_level_standard">Standard</string>
