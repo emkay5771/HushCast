@@ -93,6 +93,23 @@ def test_merge_fingerprint_segments_preserves_existing_sponsor_ads():
     assert merged[1].label == "Sponsor / Ad"
 
 
+def test_merge_fingerprint_boilerplate_overrides_low_confidence_opening_membership_pitch():
+    existing = [
+        AdSegmentDto(startMs=4_124, endMs=32_713, confidence=0.614, isHighConfidence=False, label="Membership Pitch", adClass="membership_pitch"),
+        AdSegmentDto(startMs=36_347, endMs=40_190, confidence=0.66, isHighConfidence=False, label="Membership Pitch", adClass="membership_pitch"),
+    ]
+    fp_segs = [
+        AdSegmentDto(startMs=0, endMs=40_200, confidence=0.92, isHighConfidence=True, label="Intro", adClass="boilerplate"),
+    ]
+    merged = merge_fingerprint_segments(existing, fp_segs)
+    assert len(merged) == 1
+    assert merged[0].adClass == "boilerplate"
+    assert merged[0].label == "Intro"
+    assert merged[0].isHighConfidence is True
+    assert merged[0].startMs == 0
+    assert merged[0].endMs == 40_200
+
+
 def test_fingerprint_store_roundtrip_pruning_and_clear(tmp_path):
     store = FingerprintStore(tmp_path, max_per_show=2, max_total=3)
     for idx in range(3):

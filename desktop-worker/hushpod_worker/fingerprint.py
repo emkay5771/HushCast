@@ -361,7 +361,7 @@ def merge_fingerprint_segments(
     ad_segments: list[AdSegmentDto],
     fp_segments: list[AdSegmentDto],
 ) -> list[AdSegmentDto]:
-    """Merges fingerprinted intro/outro/promo segments with ad_tagger segments without clobbering ads."""
+    """Merges fingerprinted intro/outro/promo segments with ad_tagger segments without clobbering high-confidence sponsor ads."""
     if not fp_segments:
         return ad_segments
     if not ad_segments:
@@ -370,13 +370,30 @@ def merge_fingerprint_segments(
     result = list(ad_segments)
     for fp in fp_segments:
         fp_len = max(1, fp.endMs - fp.startMs)
-        overlaps_existing = False
-        for existing in ad_segments:
+        blocked_by_existing = False
+        to_remove: list[int] = []
+        for idx, existing in enumerate(result):
             inter = min(fp.endMs, existing.endMs) - max(fp.startMs, existing.startMs)
-            if inter > 0 and inter >= 0.45 * min(fp_len, max(1, existing.endMs - existing.startMs)):
-                overlaps_existing = True
+            if inter <= 0:
+                continue
+            existing_len = max(1, existing.endMs - existing.startMs)
+            # High-confidence fingerprinted boilerplate (Intro/Outro) overrides overlapping
+            # low-confidence ad_tagger spans or overlapping boilerplate/membership_pitch spans.
+            can_override = (
+                fp.adClass == "boilerplate"
+                and fp.isHighConfidence
+                and (not existing.isHighConfidence or existing.adClass in ("boilerplate", "membership_pitch"))
+            )
+            if can_override:
+                if inter >= 0.45 * existing_len:
+                    to_remove.append(idx)
+                continue
+            if inter >= 0.45 * fp_len:
+                blocked_by_existing = True
                 break
-        if not overlaps_existing:
+        if not blocked_by_existing:
+            for idx in reversed(to_remove):
+                result.pop(idx)
             result.append(fp)
 
     result.sort(key=lambda s: s.startMs)
