@@ -1,3 +1,13 @@
+# HushPod v1.0.4
+
+## Improvements
+- **Preview muted words during setup**: Added a **See what's muted** button to the Profanity section of the onboarding filter step so new users can inspect the masked word tiers (Strong, Moderate, Mild) and optionally reveal words before choosing Light, Standard, or Strict.
+
+## Fixes
+- **Discover tab indicator alignment**: Fixed the active tab highlight bar on the Discover screen being shifted right by the scrollable tab row's edge padding.
+
+---
+
 # HushPod v1.0.3
 
 ## Fixes

@@ -53,6 +53,7 @@ import androidx.compose.material.icons.rounded.QrCodeScanner
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Storage
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -78,6 +79,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -97,9 +99,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.work.WorkInfo
+import app.hushpod.automute.matcher.FilterSettings
 import app.hushpod.automute.matcher.ProfanityLevel
 import app.hushpod.R
 import app.hushpod.ui.component.common.ConnectedSingleChoiceGroup
+import app.hushpod.ui.route.settings.pane.FilterWordsSheet
+import app.hushpod.ui.route.settings.pane.FilterWordsSheetKind
 
 @Composable
 internal fun OobeWelcomeStep(cloudOffered: Boolean) {
@@ -667,6 +672,7 @@ internal fun OobeContentFilterStep(
     onConfigChange: (OobeFilterConfig) -> Unit
 ) {
     val activePreset = remember(config) { OobeFilterPresets.matchingPreset(config) }
+    var showProfanityWords by rememberSaveable { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -702,10 +708,28 @@ internal fun OobeContentFilterStep(
 
         // Profanity level: on its own, full width, so four choices always fit.
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(
-                text = stringResource(R.string.oobe_filter_profanity),
-                style = MaterialTheme.typography.titleMedium
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stringResource(R.string.oobe_filter_profanity),
+                    style = MaterialTheme.typography.titleMedium,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(
+                    onClick = { showProfanityWords = true },
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Visibility,
+                        contentDescription = null,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(stringResource(R.string.oobe_filter_see_muted))
+                }
+            }
             ConnectedSingleChoiceGroup(
                 options = listOf(
                     ProfanityLevel.OFF,
@@ -777,6 +801,18 @@ internal fun OobeContentFilterStep(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+    }
+
+    if (showProfanityWords) {
+        FilterWordsSheet(
+            kind = FilterWordsSheetKind.PROFANITY,
+            filters = FilterSettings(
+                profanity = config.profanity,
+                explicit = config.explicit,
+                religious = config.religious
+            ),
+            onDismiss = { showProfanityWords = false }
+        )
     }
 }
 

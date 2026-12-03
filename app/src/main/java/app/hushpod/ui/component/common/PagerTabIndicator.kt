@@ -8,6 +8,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
 import kotlin.math.abs
 
@@ -62,10 +63,15 @@ fun TabIndicatorScope.pagerFollowingIndicator(
             offsetFraction = pagerState.currentPageOffsetFraction,
             matchContentSize = matchContentSize
         )
+        // PrimaryScrollableTabRow places the indicator starting at edgePadding, while
+        // TabPosition.left already includes edgePadding (tabPositions.first().left).
+        // Subtracting the leading tab's left offset keeps it aligned on both scrollable
+        // (edgePadding > 0) and fixed (first.left == 0) tab rows.
+        val indicatorLeft = (left - tabPositions.first().left).coerceAtLeast(0.dp)
         val widthPx = width.roundToPx().coerceAtLeast(0)
         val placeable = measurable.measure(constraints.copy(minWidth = widthPx, maxWidth = widthPx))
         layout(placeable.width, placeable.height) {
-            placeable.place(left.roundToPx(), 0)
+            placeable.place(indicatorLeft.roundToPx(), 0)
         }
     }
 }
