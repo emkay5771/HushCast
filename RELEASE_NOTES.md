@@ -1,3 +1,10 @@
+# HushPod v1.0.3
+
+## Fixes
+- **Preserve playback position when resuming from Up Next**: Fixed a bug where replaying an episode or switching to an episode from the Up Next queue could lose the outgoing episode's playback position and restart the resumed episode from `0:00`. Switching episodes now reliably saves the outgoing position to both memory and the database, resumes queued episodes at their saved position, and prevents stale `RESUME_AT` metadata from overwriting an explicit seek.
+
+---
+
 # HushPod v1.0.2
 
 ## Improvements

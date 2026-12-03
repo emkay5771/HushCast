@@ -221,28 +221,13 @@ class MediaPlayerViewModel(application: Application) : AndroidViewModel(applicat
         val oldFinished = controller.playbackState == Player.STATE_ENDED ||
             (oldDur > 1000L && (oldDur - oldPos) < 90_000L)
 
-        if (oldIdNotBlank(currentId) && !oldFinished && oldPos > 0L) {
-            val oldSec = (oldPos / 1000L).toInt().coerceAtLeast(1)
-            viewModelScope.launch(Dispatchers.IO) {
-                db.podcastEpisodePlayStates().saveState(currentId!!, oldSec)
-            }
-        }
+        saveOutgoingEpisodePosition(currentId, oldPos, oldFinished)
+        savedQueuePositionsMs.remove(bundle.episode.id)
 
         val insertIdx = controller.currentMediaItemIndex.coerceIn(0, controller.mediaItemCount)
         if (oldFinished) {
             controller.replaceMediaItem(insertIdx, mediaItem)
         } else {
-            // Preserve current position on the shifted item so resuming from Up Next doesn't restart at 0:00
-            if (oldPos > 0L && insertIdx < controller.mediaItemCount) {
-                val oldItem = controller.getMediaItemAt(insertIdx)
-                val updatedExtras = android.os.Bundle(oldItem.mediaMetadata.extras ?: android.os.Bundle()).apply {
-                    putLong(app.hushpod.api.db.model.MediaMetadataExtra.RESUME_AT.name, oldPos)
-                }
-                val updatedOldItem = oldItem.buildUpon()
-                    .setMediaMetadata(oldItem.mediaMetadata.buildUpon().setExtras(updatedExtras).build())
-                    .build()
-                controller.replaceMediaItem(insertIdx, updatedOldItem)
-            }
             // Insert at currentMediaItemIndex so the previous episode shifts to Up Next #1 (P3)
             controller.addMediaItem(insertIdx, mediaItem)
         }
@@ -251,6 +236,25 @@ class MediaPlayerViewModel(application: Application) : AndroidViewModel(applicat
         controller.play()
         syncQueue(persist = true)
         autoDownloadIfEnabled(context, bundle)
+    }
+
+    private val savedQueuePositionsMs = mutableMapOf<String, Long>()
+
+    private fun saveOutgoingEpisodePosition(episodeId: String?, posMs: Long, finished: Boolean) {
+        if (!oldIdNotBlank(episodeId)) return
+        val id = episodeId!!
+        if (finished) {
+            savedQueuePositionsMs.remove(id)
+            return
+        }
+        if (posMs > 0L) {
+            savedQueuePositionsMs[id] = posMs
+            val sec = (posMs / 1000L).toInt().coerceAtLeast(1)
+            viewModelScope.launch(Dispatchers.IO) {
+                db.podcastEpisodePlayStates().initStateIgnore(id)
+                db.podcastEpisodePlayStates().saveState(id, sec)
+            }
+        }
     }
 
     private fun oldIdNotBlank(id: String?): Boolean = !id.isNullOrBlank()
@@ -403,13 +407,67 @@ class MediaPlayerViewModel(application: Application) : AndroidViewModel(applicat
         if (playerIndex !in 0 until controller.mediaItemCount) return
 
         val currentIndex = controller.currentMediaItemIndex.takeIf { it in 0 until controller.mediaItemCount } ?: 0
+        val currentId = controller.currentMediaItem?.getEpisodeId()
+        val oldDur = controller.duration
+        val oldPos = controller.currentPosition
+        val oldFinished = controller.playbackState == Player.STATE_ENDED ||
+            (oldDur > 1000L && (oldDur - oldPos) < 90_000L)
+
+        val targetItem = controller.getMediaItemAt(playerIndex)
+        val targetId = targetItem.getEpisodeId()
+
         if (playerIndex != currentIndex) {
-            controller.moveMediaItem(playerIndex, currentIndex)
+            saveOutgoingEpisodePosition(currentId, oldPos, oldFinished)
         }
-        controller.seekToDefaultPosition(currentIndex)
-        controller.prepare()
-        controller.play()
-        syncQueue(persist = true)
+
+        val inMemoryResumeMs = targetId?.let { savedQueuePositionsMs.remove(it) }?.takeIf { it > 0L }
+        val metadataResumeMs = targetItem.mediaMetadata.extras
+            ?.getLong(app.hushpod.api.db.model.MediaMetadataExtra.RESUME_AT.name, 0L)
+            ?.takeIf { it > 0L }
+        val immediateResumeMs = inMemoryResumeMs ?: metadataResumeMs
+
+        if (immediateResumeMs != null || targetId == null) {
+            if (playerIndex != currentIndex) {
+                controller.moveMediaItem(playerIndex, currentIndex)
+            }
+            if (immediateResumeMs != null) {
+                controller.seekTo(currentIndex, immediateResumeMs)
+            } else {
+                controller.seekToDefaultPosition(currentIndex)
+            }
+            controller.prepare()
+            controller.play()
+            syncQueue(persist = true)
+            return
+        }
+
+        // Fall back to DB play state when neither in-memory nor metadata has a resume position
+        viewModelScope.launch {
+            val dbResumeMs = kotlinx.coroutines.withContext(Dispatchers.IO) {
+                val playState = db.podcastEpisodes().getSyncNullable(targetId)?.playState
+                if (playState != null && !playState.played && playState.state > 0) {
+                    playState.state * 1000L
+                } else {
+                    0L
+                }
+            }
+            val ctrl = mediaController ?: return@launch
+            val resolvedIdx = (0 until ctrl.mediaItemCount).firstOrNull {
+                ctrl.getMediaItemAt(it).getEpisodeId() == targetId
+            } ?: return@launch
+            val curIdx = ctrl.currentMediaItemIndex.takeIf { it in 0 until ctrl.mediaItemCount } ?: 0
+            if (resolvedIdx != curIdx) {
+                ctrl.moveMediaItem(resolvedIdx, curIdx)
+            }
+            if (dbResumeMs > 0L) {
+                ctrl.seekTo(curIdx, dbResumeMs)
+            } else {
+                ctrl.seekToDefaultPosition(curIdx)
+            }
+            ctrl.prepare()
+            ctrl.play()
+            syncQueue(persist = true)
+        }
     }
 
     fun clearQueue() {

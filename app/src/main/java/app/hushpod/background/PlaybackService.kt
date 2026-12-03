@@ -993,7 +993,10 @@ class PlaybackService : MediaLibraryService() {
         PlaybackStatePrefs.saveLastPlayingEpisodeId(this, episodeId)
 
         mediaItem.getResumeAt()?.let { resumeAt ->
-            mediaSession?.player?.seekTo(resumeAt)
+            val player = mediaSession?.player
+            if (player != null && player.currentPosition <= 3000L) {
+                player.seekTo(resumeAt)
+            }
         }
 
         NewPodcastEpisodeNotification.cancel(applicationContext, episodeId)
