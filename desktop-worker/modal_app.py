@@ -462,6 +462,7 @@ def setup_models() -> None:
     max_containers=1,
     scaledown_window=15,
     timeout=1800,
+    retries=modal.Retries(max_retries=1, initial_delay=1.0) if hasattr(modal, "Retries") else 1,
     enable_memory_snapshot=True,
     experimental_options={"enable_gpu_snapshot": True},
 )
@@ -826,6 +827,18 @@ class GpuWorker:
                     )
 
             ml_start_mono = time.monotonic()
+            asr_ckpt_path = CACHE_DIR / "tmp" / f"{sha256}.asr.json.gz"
+            try:
+                volume.reload()
+            except Exception:
+                pass
+
+            def _commit_asr_ckpt() -> None:
+                try:
+                    volume.commit()
+                except Exception:
+                    log.warning("Volume commit after ASR checkpoint failed", exc_info=True)
+
             bundle, emb_2d = self.backend.analyze_with_embeddings(
                 audio_path=audio_path,
                 file_sha256=sha256,
@@ -842,8 +855,14 @@ class GpuWorker:
                 podcast_title=req.podcastTitle,
                 podcast_origin=req.podcastOrigin,
                 fingerprint_store=self.cache.fingerprints,
+                asr_checkpoint_path=asr_ckpt_path,
+                on_asr_checkpoint=_commit_asr_ckpt,
             )
             t_save_start = time.monotonic()
+            try:
+                asr_ckpt_path.unlink(missing_ok=True)
+            except Exception:
+                pass
             self.cache.save_episode(
                 sha256=sha256,
                 audio_tmp_path=None,
@@ -1136,12 +1155,42 @@ def fastapi_app():
         _: None = Depends(_require_auth),
     ) -> DesktopJobResponse:
         deadline = time.monotonic() + (waitMs / 1000.0)
+        last_fc_check = 0.0
         while True:
             data = await _dict_get_async(job_dict, job_id)
             if data is None:
                 raise HTTPException(status_code=404, detail="Job not found")
             state = data.get("state")
             if state not in ("READY", "FAILED", "CANCELLED"):
+                now_mono = time.monotonic()
+                if (now_mono - last_fc_check) >= 3.0 and hasattr(modal, "FunctionCall"):
+                    last_fc_check = now_mono
+                    call_id = data.get("callId") or await _dict_get_async(job_dict, f"call:{job_id}")
+                    if call_id:
+                        try:
+                            fc = modal.FunctionCall.from_id(call_id)
+                            await _call_maybe_async(fc.get, timeout=0)
+                        except (TimeoutError, asyncio.TimeoutError):
+                            pass
+                        except Exception as fc_exc:
+                            # Ignore OutputExpiredError or transient lookup issues; only fail on real crashes.
+                            exc_name = type(fc_exc).__name__
+                            if "Expired" not in exc_name and "NotFound" not in exc_name:
+                                fresh = await _dict_get_async(job_dict, job_id)
+                                if fresh and fresh.get("state") in ("READY", "FAILED", "CANCELLED"):
+                                    return DesktopJobResponse(**fresh)
+                                data = dict(fresh or data)
+                                data["state"] = JobState.FAILED.value
+                                data["stage"] = JobStage.FAILED.value
+                                data["stageLabel"] = "Worker crashed"
+                                data["errorMessage"] = (
+                                    "GPU worker crashed while processing this episode. Please retry."
+                                )
+                                data["errorCode"] = "WORKER_CRASHED"
+                                data["retryable"] = True
+                                data["rev"] = int(data.get("rev", 0)) + 1
+                                await _dict_put_async(job_dict, job_id, data)
+                                return DesktopJobResponse(**data)
                 hb_ts = float(data.get("heartbeatAt") or data.get("createdAt") or 0.0)
                 stale_limit = QUEUED_STALE_SEC if state == "QUEUED" else RUNNING_STALE_SEC
                 if hb_ts > 0.0 and (time.time() - hb_ts) > stale_limit:

@@ -415,7 +415,12 @@ def generate_chapters_and_summary(
 
             chat_llm = _get_chat_llm(chat_model_path)
 
-            def _run_chat_completion(user_prompt: str, max_toks: int, stream_cb: Optional[Any] = None) -> str:
+            def _run_chat_completion(
+                user_prompt: str,
+                max_toks: int,
+                stream_cb: Optional[Any] = None,
+                temperature: float = 0.35,
+            ) -> str:
                 with _CHAT_LLM_LOCK:
                     if hasattr(chat_llm, "create_chat_completion"):
                         messages = [
@@ -432,7 +437,7 @@ def generate_chapters_and_summary(
                             out = chat_llm.create_chat_completion(
                                 messages=messages,
                                 max_tokens=max_toks,
-                                temperature=0.35,
+                                temperature=temperature,
                                 repeat_penalty=1.1,
                                 response_format={"type": "json_object"},
                                 stream=stream_cb is not None,
@@ -442,14 +447,14 @@ def generate_chapters_and_summary(
                                 out = chat_llm.create_chat_completion(
                                     messages=messages,
                                     max_tokens=max_toks,
-                                    temperature=0.35,
+                                    temperature=temperature,
                                     response_format={"type": "json_object"},
                                 )
                             except TypeError:
                                 out = chat_llm.create_chat_completion(
                                     messages=messages,
                                     max_tokens=max_toks,
-                                    temperature=0.35,
+                                    temperature=temperature,
                                 )
                         if isinstance(out, dict):
                             return out["choices"][0]["message"]["content"].strip()
@@ -550,12 +555,14 @@ def generate_chapters_and_summary(
                                 snippet = " ".join(non_empty[:3])[:220] if non_empty else ""
                                 overview_lines.append(f"- {ch_title}: {snippet}")
                             full_sum_prompt = (
-                                "Summarize this entire podcast episode from start to finish in 2-3 concise sentences "
-                                "based on ALL of its chapters below.\n"
+                                "Write a neutral, factual 2-3 sentence overview of the topics covered across "
+                                "this entire podcast episode based on ALL of its chapters below.\n"
+                                "Only mention people, events, and topics explicitly named below; do not invent "
+                                "causal links, motives, or allegations.\n"
                                 'Return ONLY valid JSON: {"summary": "..."}\n\n'
                                 "Chapters:\n" + "\n".join(overview_lines) + "\n\nJSON:"
                             )
-                            sum_raw = _run_chat_completion(full_sum_prompt, max_toks=256)
+                            sum_raw = _run_chat_completion(full_sum_prompt, max_toks=256, temperature=0.1)
                             sum_parsed = _parse_json_object(sum_raw)
                             if sum_parsed and str(sum_parsed.get("summary") or "").strip():
                                 llm_summary = str(sum_parsed["summary"]).strip()

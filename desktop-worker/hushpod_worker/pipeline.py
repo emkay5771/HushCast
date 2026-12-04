@@ -1210,6 +1210,8 @@ class LocalMlBackend:
         podcast_title: Optional[str] = None,
         podcast_origin: Optional[str] = None,
         fingerprint_store: Optional[FingerprintStore] = None,
+        asr_checkpoint_path: Optional[Path] = None,
+        on_asr_checkpoint: Optional[Callable[[], None]] = None,
     ):
         self.whisper_model = self._resolve_whisper_model()
         if not self.ml_imports_ready():
@@ -1351,7 +1353,36 @@ class LocalMlBackend:
                             FEED_ALIGN_MIN_FRACTION * 100,
                         )
 
-            if not use_feed_transcript:
+            used_asr_checkpoint = False
+            if (
+                not use_feed_transcript
+                and asr_checkpoint_path is not None
+                and asr_checkpoint_path.exists()
+            ):
+                try:
+                    import gzip
+                    ckpt_data = json.loads(gzip.decompress(asr_checkpoint_path.read_bytes()).decode("utf-8"))
+                    ckpt_words = [WordDto(**w) for w in ckpt_data.get("words", [])]
+                    ckpt_segs = [SegmentDto(**s) for s in ckpt_data.get("segments", [])]
+                    if ckpt_segs:
+                        words = ckpt_words
+                        segments = ckpt_segs
+                        used_asr_checkpoint = True
+                        logger.info(
+                            "Resumed ASR checkpoint (%d segments, %d words) from %s",
+                            len(segments),
+                            len(words),
+                            asr_checkpoint_path.name,
+                        )
+                        on_progress(
+                            JobState.TRANSCRIBING,
+                            62,
+                            f"Resumed transcript checkpoint ({len(segments)} segments)",
+                        )
+                except Exception:
+                    logger.warning("Failed to load ASR checkpoint %s; running ASR fresh", asr_checkpoint_path, exc_info=True)
+
+            if not use_feed_transcript and not used_asr_checkpoint:
                 use_parakeet = self._should_use_parakeet(lang)
                 asr_label = self._parakeet.model_name if use_parakeet else self.whisper_model.name
                 on_progress(
@@ -1529,6 +1560,26 @@ class LocalMlBackend:
 
             if cancel_event is not None and cancel_event.is_set():
                 raise RuntimeError("Job cancelled")
+
+            if (
+                asr_checkpoint_path is not None
+                and not used_asr_checkpoint
+                and segments
+            ):
+                try:
+                    import gzip
+                    asr_checkpoint_path.parent.mkdir(parents=True, exist_ok=True)
+                    ckpt_payload = {
+                        "words": [w.model_dump() for w in words],
+                        "segments": [s.model_dump() for s in segments],
+                    }
+                    tmp_ckpt = asr_checkpoint_path.with_suffix(".tmp")
+                    tmp_ckpt.write_bytes(gzip.compress(json.dumps(ckpt_payload).encode("utf-8"), compresslevel=1))
+                    tmp_ckpt.replace(asr_checkpoint_path)
+                    if on_asr_checkpoint is not None:
+                        on_asr_checkpoint()
+                except Exception:
+                    logger.warning("Failed to save ASR checkpoint %s", asr_checkpoint_path, exc_info=True)
 
             # Release PyTorch's cached CUDA blocks (Parakeet + MMS_FA) back to the driver so
             # ONNX Runtime (diarizer) and llama.cpp (embeddings + chapters) don't OOM on long shows.
