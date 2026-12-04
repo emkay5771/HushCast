@@ -1530,6 +1530,15 @@ class LocalMlBackend:
             if cancel_event is not None and cancel_event.is_set():
                 raise RuntimeError("Job cancelled")
 
+            # Release PyTorch's cached CUDA blocks (Parakeet + MMS_FA) back to the driver so
+            # ONNX Runtime (diarizer) and llama.cpp (embeddings + chapters) don't OOM on long shows.
+            try:
+                import torch
+                if torch.cuda.is_available():
+                    torch.cuda.empty_cache()
+            except Exception:
+                pass
+
             t_diar_submit = time.monotonic()
             speaker_embedder = None
             if segments and len(pcm_16k) > 0:
