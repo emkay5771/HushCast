@@ -363,53 +363,55 @@ def generate_chapters_and_summary(
                     )
                 chapters_prompt_text = "\n".join(chapter_blocks)
                 n_ch = len(boundaries)
+                example_titles = json.dumps([f"Title {i + 1}" for i in range(n_ch)])
                 prompt = (
                     "Summarize this podcast episode in 2-3 concise sentences, and write a distinct "
-                    f"short 3-7 word topic title for each of the {n_ch} chapters below.\n"
+                    f"short 3-7 word topic title for EVERY ONE of the {n_ch} chapters below.\n"
+                    f'The "titles" array MUST contain exactly {n_ch} strings (one per chapter, in order).\n'
                     "Return ONLY valid JSON: "
-                    '{"summary": "...", "titles": ["Title 1", "Title 2"]}\n\n'
+                    f'{{"summary": "...", "titles": {example_titles}}}\n\n'
                     f"Chapters:\n{chapters_prompt_text}\n\nJSON:"
                 )
 
             chat_llm = _get_chat_llm(chat_model_path)
-            with _CHAT_LLM_LOCK:
-                if hasattr(chat_llm, "create_chat_completion"):
-                    messages = [
-                        {
-                            "role": "system",
-                            "content": (
-                                "You are a concise podcast editor. Return ONLY valid JSON with no "
-                                "markdown fences or extra commentary."
-                            ),
-                        },
-                        {"role": "user", "content": prompt},
-                    ]
-                    max_toks = 256 if use_existing_chapters else 768
-                    try:
-                        out = chat_llm.create_chat_completion(
-                            messages=messages,
-                            max_tokens=max_toks,
-                            temperature=0.2,
-                            response_format={"type": "json_object"},
-                            stream=on_token is not None,
-                        )
-                    except TypeError:
+
+            def _run_chat_completion(user_prompt: str, max_toks: int, stream_cb: Optional[Any] = None) -> str:
+                with _CHAT_LLM_LOCK:
+                    if hasattr(chat_llm, "create_chat_completion"):
+                        messages = [
+                            {
+                                "role": "system",
+                                "content": (
+                                    "You are a concise podcast editor. Return ONLY valid JSON with no "
+                                    "markdown fences or extra commentary."
+                                ),
+                            },
+                            {"role": "user", "content": user_prompt},
+                        ]
                         try:
                             out = chat_llm.create_chat_completion(
                                 messages=messages,
                                 max_tokens=max_toks,
                                 temperature=0.2,
                                 response_format={"type": "json_object"},
+                                stream=stream_cb is not None,
                             )
                         except TypeError:
-                            out = chat_llm.create_chat_completion(
-                                messages=messages,
-                                max_tokens=max_toks,
-                                temperature=0.2,
-                            )
-                    if isinstance(out, dict):
-                        raw_text = out["choices"][0]["message"]["content"].strip()
-                    else:
+                            try:
+                                out = chat_llm.create_chat_completion(
+                                    messages=messages,
+                                    max_tokens=max_toks,
+                                    temperature=0.2,
+                                    response_format={"type": "json_object"},
+                                )
+                            except TypeError:
+                                out = chat_llm.create_chat_completion(
+                                    messages=messages,
+                                    max_tokens=max_toks,
+                                    temperature=0.2,
+                                )
+                        if isinstance(out, dict):
+                            return out["choices"][0]["message"]["content"].strip()
                         parts_stream: list[str] = []
                         tok_count = 0
                         for chunk in out:
@@ -417,25 +419,59 @@ def generate_chapters_and_summary(
                             if delta:
                                 parts_stream.append(delta)
                                 tok_count += 1
-                                if on_token is not None:
-                                    on_token(tok_count)
-                        raw_text = "".join(parts_stream).strip()
-                else:
-                    out = chat_llm.create_completion(prompt, max_tokens=768, temperature=0.2)
-                    raw_text = out["choices"][0]["text"].strip()
+                                if stream_cb is not None:
+                                    stream_cb(tok_count)
+                        return "".join(parts_stream).strip()
+                    out = chat_llm.create_completion(user_prompt, max_tokens=max_toks, temperature=0.2)
+                    return out["choices"][0]["text"].strip()
 
-            cleaned_raw = re.sub(r"^```(?:json)?\s*|\s*```$", "", raw_text.strip(), flags=re.IGNORECASE)
-            m_json = re.search(r"\{.*\}", cleaned_raw, flags=re.DOTALL)
-            if m_json:
-                json_candidate = re.sub(r",\s*([}\]])", r"\1", m_json.group(0))
-                parsed = json.loads(json_candidate)
+            def _parse_json_object(text: str) -> Optional[dict[str, Any]]:
+                cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip(), flags=re.IGNORECASE)
+                match = re.search(r"\{.*\}", cleaned, flags=re.DOTALL)
+                if not match:
+                    return None
+                candidate = re.sub(r",\s*([}\]])", r"\1", match.group(0))
+                parsed_obj = json.loads(candidate)
+                return parsed_obj if isinstance(parsed_obj, dict) else None
+
+            max_toks = 256 if use_existing_chapters else 768
+            raw_text = _run_chat_completion(prompt, max_toks=max_toks, stream_cb=on_token)
+            parsed = _parse_json_object(raw_text)
+            if parsed is not None:
                 llm_summary = str(parsed.get("summary") or "").strip() or None
                 if use_existing_chapters:
                     if llm_summary:
                         return llm_summary, embedded_chapters
                 else:
                     n_ch = len(boundaries)
-                    raw_titles = parsed.get("titles") or []
+                    raw_titles = list(parsed.get("titles") or [])
+                    if len(raw_titles) < n_ch:
+                        missing_start = len(raw_titles)
+                        n_missing = n_ch - missing_start
+                        logger.warning(
+                            "Chat model returned %d/%d chapter titles; retrying for remaining %d",
+                            missing_start,
+                            n_ch,
+                            n_missing,
+                        )
+                        try:
+                            missing_blocks = "\n".join(chapter_blocks[missing_start:])
+                            retry_example = json.dumps(
+                                [f"Title {i + 1}" for i in range(missing_start, n_ch)]
+                            )
+                            retry_prompt = (
+                                f"Write a distinct short 3-7 word topic title for EVERY ONE of the "
+                                f"{n_missing} podcast chapters below.\n"
+                                f'The "titles" array MUST contain exactly {n_missing} strings (one per chapter, in order).\n'
+                                f'Return ONLY valid JSON: {{"titles": {retry_example}}}\n\n'
+                                f"Chapters:\n{missing_blocks}\n\nJSON:"
+                            )
+                            retry_raw = _run_chat_completion(retry_prompt, max_toks=512)
+                            retry_parsed = _parse_json_object(retry_raw)
+                            if retry_parsed and isinstance(retry_parsed.get("titles"), list):
+                                raw_titles.extend(retry_parsed["titles"])
+                        except Exception:
+                            logger.warning("Retry for missing chapter titles failed", exc_info=True)
                     seen_titles: set[str] = set()
                     llm_chapters: list[DesktopChapterDto] = []
                     for b_pos in range(n_ch):

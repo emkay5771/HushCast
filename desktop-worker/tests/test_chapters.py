@@ -100,6 +100,57 @@ class ChaptersTimestampTest(unittest.TestCase):
         lower_titles = [c.title.lower() for c in chapters]
         self.assertEqual(len(lower_titles), len(set(lower_titles)))
 
+    def test_llm_short_titles_retries_missing_chapters(self) -> None:
+        segments, embeddings = self._build_52min_episode()
+        prompts_seen: list[str] = []
+
+        class ShortFirstFakeLlama:
+            def __init__(self, **kwargs):
+                pass
+
+            def create_chat_completion(self, messages, max_tokens=512, temperature=0.2):
+                user_msg = messages[-1]["content"]
+                prompts_seen.append(user_msg)
+                if len(prompts_seen) == 1:
+                    payload = {
+                        "summary": "Ben Shapiro covers tech policy, education, and municipal budgets.",
+                        "titles": ["Opening Remarks", "American Dream Mobility"],
+                    }
+                else:
+                    payload = {
+                        "titles": [
+                            "AI and College Tuition",
+                            "NVIDIA Export Controls",
+                            "Texas Municipal Budgets",
+                            "Closing Thoughts",
+                            "Extra Chapter Seven",
+                            "Extra Chapter Eight",
+                            "Extra Chapter Nine",
+                        ]
+                    }
+                return {"choices": [{"message": {"content": json.dumps(payload)}}]}
+
+        fake_llama_mod = types.ModuleType("llama_cpp")
+        fake_llama_mod.Llama = ShortFirstFakeLlama
+
+        with tempfile.NamedTemporaryFile(suffix=".gguf") as tmp_model:
+            with patch.dict(sys.modules, {"llama_cpp": fake_llama_mod}):
+                summary, chapters = generate_chapters_and_summary(
+                    segments=segments,
+                    embeddings=embeddings,
+                    ad_segments=[],
+                    chat_model_path=Path(tmp_model.name),
+                    audio_path=None,
+                )
+
+        self.assertIsNotNone(summary)
+        self.assertEqual(len(prompts_seen), 2)
+        # First prompt must include placeholders matching the actual chapter count (not hardcoded 2)
+        self.assertIn(f'"Title {len(chapters)}"', prompts_seen[0])
+        # None of the chapters should have fallen back to TF-IDF " • " format
+        for ch in chapters:
+            self.assertNotIn(" • ", ch.title)
+
 
 if __name__ == "__main__":
     unittest.main()

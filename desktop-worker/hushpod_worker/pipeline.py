@@ -1644,7 +1644,6 @@ class LocalMlBackend:
                             ad_segments = apply_ad_circuit_breakers(
                                 ad_segments,
                                 duration_s=duration_sec,
-                                words=words,
                             )
                         fingerprint_store.save(fp)
                     except Exception:
