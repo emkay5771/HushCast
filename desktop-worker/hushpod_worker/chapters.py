@@ -535,6 +535,32 @@ def generate_chapters_and_summary(
                             logger.warning(
                                 "Chapter batch %d-%d failed", batch_start + 1, batch_end, exc_info=True
                             )
+                    # When chapters were batched (>8), batch 1 only saw the first 8 chapters.
+                    # Generate a full-episode summary covering all chapters.
+                    if n_ch > first_n:
+                        try:
+                            overview_lines: list[str] = []
+                            for b_pos in range(n_ch):
+                                ch_title = (
+                                    str(raw_titles[b_pos]).strip()
+                                    if b_pos < len(raw_titles) and str(raw_titles[b_pos]).strip()
+                                    else f"Chapter {b_pos + 1}"
+                                )
+                                non_empty = [t.strip() for t in chapter_texts_list[b_pos] if t.strip()]
+                                snippet = " ".join(non_empty[:3])[:220] if non_empty else ""
+                                overview_lines.append(f"- {ch_title}: {snippet}")
+                            full_sum_prompt = (
+                                "Summarize this entire podcast episode from start to finish in 2-3 concise sentences "
+                                "based on ALL of its chapters below.\n"
+                                'Return ONLY valid JSON: {"summary": "..."}\n\n'
+                                "Chapters:\n" + "\n".join(overview_lines) + "\n\nJSON:"
+                            )
+                            sum_raw = _run_chat_completion(full_sum_prompt, max_toks=256)
+                            sum_parsed = _parse_json_object(sum_raw)
+                            if sum_parsed and str(sum_parsed.get("summary") or "").strip():
+                                llm_summary = str(sum_parsed["summary"]).strip()
+                        except Exception:
+                            logger.warning("Full-episode summary pass failed; keeping batch-1 summary", exc_info=True)
                     seen_titles: set[str] = set()
                     llm_chapters: list[DesktopChapterDto] = []
                     for b_pos in range(n_ch):
