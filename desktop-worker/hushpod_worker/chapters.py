@@ -353,8 +353,8 @@ def generate_chapters_and_summary(
                 for b_pos, txts in enumerate(chapter_texts_list):
                     non_empty = [t.strip() for t in txts if t.strip()]
                     if non_empty:
-                        step_c = max(1, len(non_empty) // 10)
-                        excerpt = " ".join(non_empty[::step_c][:10])[:800]
+                        step_c = max(1, len(non_empty) // 14)
+                        excerpt = " ".join(non_empty[::step_c][:14])[:1200]
                     else:
                         excerpt = ""
                     start_sec = chapter_starts_ms[b_pos] // 1000
@@ -365,8 +365,11 @@ def generate_chapters_and_summary(
                 n_ch = len(boundaries)
                 example_titles = json.dumps([f"Title {i + 1}" for i in range(n_ch)])
                 prompt = (
-                    "Summarize this podcast episode in 2-3 concise sentences, and write a distinct "
-                    f"short 3-7 word topic title for EVERY ONE of the {n_ch} chapters below.\n"
+                    "Summarize this podcast episode in 2-3 concise sentences, and write a specific, "
+                    f"descriptive 3-7 word chapter title for EVERY ONE of the {n_ch} chapters below.\n"
+                    "Name the concrete person, company, event, or topic discussed in each chapter "
+                    '(e.g. "NVIDIA Senate Hearing Fallout", "Texas Municipal Budget Debate"). '
+                    'Avoid generic two-noun "X and Y" pairings.\n'
                     f'The "titles" array MUST contain exactly {n_ch} strings (one per chapter, in order).\n'
                     "Return ONLY valid JSON: "
                     f'{{"summary": "...", "titles": {example_titles}}}\n\n'
@@ -392,7 +395,8 @@ def generate_chapters_and_summary(
                             out = chat_llm.create_chat_completion(
                                 messages=messages,
                                 max_tokens=max_toks,
-                                temperature=0.2,
+                                temperature=0.35,
+                                repeat_penalty=1.1,
                                 response_format={"type": "json_object"},
                                 stream=stream_cb is not None,
                             )
@@ -401,14 +405,14 @@ def generate_chapters_and_summary(
                                 out = chat_llm.create_chat_completion(
                                     messages=messages,
                                     max_tokens=max_toks,
-                                    temperature=0.2,
+                                    temperature=0.35,
                                     response_format={"type": "json_object"},
                                 )
                             except TypeError:
                                 out = chat_llm.create_chat_completion(
                                     messages=messages,
                                     max_tokens=max_toks,
-                                    temperature=0.2,
+                                    temperature=0.35,
                                 )
                         if isinstance(out, dict):
                             return out["choices"][0]["message"]["content"].strip()
