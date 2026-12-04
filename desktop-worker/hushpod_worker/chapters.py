@@ -286,21 +286,56 @@ def generate_chapters_and_summary(
     if not use_existing_chapters:
         win = min(6, max(2, m // 12))
         if m > win * 2 + 2:
-            sims: list[tuple[int, float]] = []
-            for k in range(win, m - win):
+            ks = list(range(win, m - win))
+            sim_vals: list[float] = []
+            for k in ks:
                 left = np.mean(sub_emb[k - win : k], axis=0)
                 right = np.mean(sub_emb[k : k + win], axis=0)
                 ln = float(np.linalg.norm(left))
                 rn = float(np.linalg.norm(right))
-                sim = float(np.dot(left / (ln + 1e-12), right / (rn + 1e-12)))
-                sims.append((k, sim))
+                sim_vals.append(float(np.dot(left / (ln + 1e-12), right / (rn + 1e-12))))
 
-            sims.sort(key=lambda x: x[1])
-            max_chapters = min(9, max(4, int(round(total_dur_sec / 360.0)) + 1))
+            # TextTiling depth score: how deep each similarity valley is vs. its left/right peaks.
+            n_s = len(sim_vals)
+            depths: list[tuple[int, float]] = []
+            for i in range(n_s):
+                l_idx = i
+                while l_idx > 0 and sim_vals[l_idx - 1] >= sim_vals[l_idx]:
+                    l_idx -= 1
+                r_idx = i
+                while r_idx + 1 < n_s and sim_vals[r_idx + 1] >= sim_vals[r_idx]:
+                    r_idx += 1
+                depth = (sim_vals[l_idx] - sim_vals[i]) + (sim_vals[r_idx] - sim_vals[i])
+                depths.append((ks[i], depth))
+
+            depths.sort(key=lambda x: x[1], reverse=True)
+            max_chapters = min(20, max(4, int(round(total_dur_sec / 420.0)) + 1))
             min_gap_sec = max(120.0, min(240.0, total_dur_sec / max(1, max_chapters + 2)))
             selected_times: list[float] = [segments[non_ad_indices[0]].start]
-            for k, _ in sims:
-                seg_idx = non_ad_indices[k]
+
+            def _snap_to_natural_cut(k_pos: int) -> int:
+                """Snap a candidate boundary within ±2 non-ad segments to a pause or speaker turn."""
+                best_seg = non_ad_indices[k_pos]
+                best_bonus = -1.0
+                lo = max(1, k_pos - 2)
+                hi = min(m - 1, k_pos + 2)
+                for cand_k in range(lo, hi + 1):
+                    seg_i = non_ad_indices[cand_k]
+                    prev_i = non_ad_indices[cand_k - 1]
+                    gap = max(0.0, segments[seg_i].start - segments[prev_i].end)
+                    spk_change = (
+                        segments[seg_i].speaker is not None
+                        and segments[prev_i].speaker is not None
+                        and segments[seg_i].speaker != segments[prev_i].speaker
+                    )
+                    bonus = min(gap, 3.0) + (0.6 if spk_change else 0.0) - 0.15 * abs(cand_k - k_pos)
+                    if bonus > best_bonus:
+                        best_bonus = bonus
+                        best_seg = seg_i
+                return best_seg
+
+            for k, _ in depths:
+                seg_idx = _snap_to_natural_cut(k)
                 t = segments[seg_idx].start
                 if all(abs(t - st) >= min_gap_sec for st in selected_times):
                     boundaries.append(seg_idx)
@@ -361,19 +396,21 @@ def generate_chapters_and_summary(
                     chapter_blocks.append(
                         f"Chapter {b_pos + 1} [{start_sec // 60:02d}:{start_sec % 60:02d}]: {excerpt}"
                     )
-                chapters_prompt_text = "\n".join(chapter_blocks)
                 n_ch = len(boundaries)
-                example_titles = json.dumps([f"Title {i + 1}" for i in range(n_ch)])
+                batch_size = 8
+                first_n = min(batch_size, n_ch)
+                first_blocks_text = "\n".join(chapter_blocks[:first_n])
+                example_titles = json.dumps([f"Title {i + 1}" for i in range(first_n)])
                 prompt = (
                     "Summarize this podcast episode in 2-3 concise sentences, and write a specific, "
-                    f"descriptive 3-7 word chapter title for EVERY ONE of the {n_ch} chapters below.\n"
+                    f"descriptive 3-7 word chapter title for EVERY ONE of the {first_n} chapters below.\n"
                     "Name the concrete person, company, event, or topic discussed in each chapter "
                     '(e.g. "NVIDIA Senate Hearing Fallout", "Texas Municipal Budget Debate"). '
                     'Avoid generic two-noun "X and Y" pairings.\n'
-                    f'The "titles" array MUST contain exactly {n_ch} strings (one per chapter, in order).\n'
+                    f'The "titles" array MUST contain exactly {first_n} strings (one per chapter, in order).\n'
                     "Return ONLY valid JSON: "
                     f'{{"summary": "...", "titles": {example_titles}}}\n\n'
-                    f"Chapters:\n{chapters_prompt_text}\n\nJSON:"
+                    f"Chapters:\n{first_blocks_text}\n\nJSON:"
                 )
 
             chat_llm = _get_chat_llm(chat_model_path)
@@ -438,6 +475,26 @@ def generate_chapters_and_summary(
                 parsed_obj = json.loads(candidate)
                 return parsed_obj if isinstance(parsed_obj, dict) else None
 
+            def _name_chapter_batch(start_idx: int, end_idx: int) -> list[str]:
+                count = end_idx - start_idx
+                blocks_text = "\n".join(chapter_blocks[start_idx:end_idx])
+                ex = json.dumps([f"Title {i + 1}" for i in range(start_idx, end_idx)])
+                batch_prompt = (
+                    "Write a specific, descriptive 3-7 word chapter title for EVERY ONE of the "
+                    f"{count} podcast chapters below.\n"
+                    "Name the concrete person, company, event, or topic discussed in each chapter "
+                    '(e.g. "NVIDIA Senate Hearing Fallout", "Texas Municipal Budget Debate"). '
+                    'Avoid generic two-noun "X and Y" pairings.\n'
+                    f'The "titles" array MUST contain exactly {count} strings (one per chapter, in order).\n'
+                    f'Return ONLY valid JSON: {{"titles": {ex}}}\n\n'
+                    f"Chapters:\n{blocks_text}\n\nJSON:"
+                )
+                batch_raw = _run_chat_completion(batch_prompt, max_toks=512)
+                batch_parsed = _parse_json_object(batch_raw)
+                if batch_parsed and isinstance(batch_parsed.get("titles"), list):
+                    return [str(t) for t in batch_parsed["titles"][:count]]
+                return []
+
             max_toks = 256 if use_existing_chapters else 768
             raw_text = _run_chat_completion(prompt, max_toks=max_toks, stream_cb=on_token)
             parsed = _parse_json_object(raw_text)
@@ -448,34 +505,36 @@ def generate_chapters_and_summary(
                         return llm_summary, embedded_chapters
                 else:
                     n_ch = len(boundaries)
-                    raw_titles = list(parsed.get("titles") or [])
-                    if len(raw_titles) < n_ch:
+                    raw_titles = [str(t) for t in (parsed.get("titles") or [])[:first_n]]
+                    if len(raw_titles) < first_n:
                         missing_start = len(raw_titles)
-                        n_missing = n_ch - missing_start
                         logger.warning(
-                            "Chat model returned %d/%d chapter titles; retrying for remaining %d",
+                            "Chat model returned %d/%d chapter titles in batch 1; retrying for remaining %d",
                             missing_start,
-                            n_ch,
-                            n_missing,
+                            first_n,
+                            first_n - missing_start,
                         )
                         try:
-                            missing_blocks = "\n".join(chapter_blocks[missing_start:])
-                            retry_example = json.dumps(
-                                [f"Title {i + 1}" for i in range(missing_start, n_ch)]
-                            )
-                            retry_prompt = (
-                                f"Write a distinct short 3-7 word topic title for EVERY ONE of the "
-                                f"{n_missing} podcast chapters below.\n"
-                                f'The "titles" array MUST contain exactly {n_missing} strings (one per chapter, in order).\n'
-                                f'Return ONLY valid JSON: {{"titles": {retry_example}}}\n\n'
-                                f"Chapters:\n{missing_blocks}\n\nJSON:"
-                            )
-                            retry_raw = _run_chat_completion(retry_prompt, max_toks=512)
-                            retry_parsed = _parse_json_object(retry_raw)
-                            if retry_parsed and isinstance(retry_parsed.get("titles"), list):
-                                raw_titles.extend(retry_parsed["titles"])
+                            raw_titles.extend(_name_chapter_batch(missing_start, first_n))
                         except Exception:
                             logger.warning("Retry for missing chapter titles failed", exc_info=True)
+                    for batch_start in range(first_n, n_ch, batch_size):
+                        batch_end = min(batch_start + batch_size, n_ch)
+                        try:
+                            batch_titles = _name_chapter_batch(batch_start, batch_end)
+                            if len(batch_titles) < (batch_end - batch_start):
+                                logger.warning(
+                                    "Chat model returned %d/%d chapter titles in batch %d-%d",
+                                    len(batch_titles),
+                                    batch_end - batch_start,
+                                    batch_start + 1,
+                                    batch_end,
+                                )
+                            raw_titles.extend(batch_titles)
+                        except Exception:
+                            logger.warning(
+                                "Chapter batch %d-%d failed", batch_start + 1, batch_end, exc_info=True
+                            )
                     seen_titles: set[str] = set()
                     llm_chapters: list[DesktopChapterDto] = []
                     for b_pos in range(n_ch):

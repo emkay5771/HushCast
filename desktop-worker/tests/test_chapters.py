@@ -116,7 +116,7 @@ class ChaptersTimestampTest(unittest.TestCase):
                         "summary": "Ben Shapiro covers tech policy, education, and municipal budgets.",
                         "titles": ["Opening Remarks", "American Dream Mobility"],
                     }
-                else:
+                elif len(prompts_seen) == 2:
                     payload = {
                         "titles": [
                             "AI and College Tuition",
@@ -125,9 +125,10 @@ class ChaptersTimestampTest(unittest.TestCase):
                             "Closing Thoughts",
                             "Extra Chapter Seven",
                             "Extra Chapter Eight",
-                            "Extra Chapter Nine",
                         ]
                     }
+                else:
+                    payload = {"titles": ["Final Chapter Wrap-Up"]}
                 return {"choices": [{"message": {"content": json.dumps(payload)}}]}
 
         fake_llama_mod = types.ModuleType("llama_cpp")
@@ -144,9 +145,9 @@ class ChaptersTimestampTest(unittest.TestCase):
                 )
 
         self.assertIsNotNone(summary)
-        self.assertEqual(len(prompts_seen), 2)
-        # First prompt must include placeholders matching the actual chapter count (not hardcoded 2)
-        self.assertIn(f'"Title {len(chapters)}"', prompts_seen[0])
+        self.assertGreaterEqual(len(prompts_seen), 2)
+        # First prompt must include placeholders matching the first batch size (up to 8, not hardcoded 2)
+        self.assertIn(f'"Title {min(8, len(chapters))}"', prompts_seen[0])
         # None of the chapters should have fallen back to TF-IDF " • " format
         for ch in chapters:
             self.assertNotIn(" • ", ch.title)
