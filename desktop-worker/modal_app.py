@@ -935,12 +935,12 @@ async def _dict_put_async(d: Any, key: str, value: Any) -> None:
         d[key] = value
 
 
-async def _call_maybe_async(fn: Any, *args: Any) -> Any:
+async def _call_maybe_async(fn: Any, *args: Any, **kwargs: Any) -> Any:
     """Calls a Modal method via `.aio` when available so the event loop isn't blocked."""
     aio = getattr(fn, "aio", None)
     if aio is not None:
-        return await aio(*args)
-    return fn(*args)
+        return await aio(*args, **kwargs)
+    return fn(*args, **kwargs)
 
 
 @dataclass(frozen=True)
@@ -1173,9 +1173,9 @@ def fastapi_app():
                         except (TimeoutError, asyncio.TimeoutError):
                             pass
                         except Exception as fc_exc:
-                            # Ignore OutputExpiredError or transient lookup issues; only fail on real crashes.
+                            # Only mark crashed on actual Modal execution/remote errors (never local TypeErrors).
                             exc_name = type(fc_exc).__name__
-                            if "Expired" not in exc_name and "NotFound" not in exc_name:
+                            if exc_name in ("ExecutionError", "RemoteError", "FunctionTimeoutError", "InternalError"):
                                 fresh = await _dict_get_async(job_dict, job_id)
                                 if fresh and fresh.get("state") in ("READY", "FAILED", "CANCELLED"):
                                     return DesktopJobResponse(**fresh)
