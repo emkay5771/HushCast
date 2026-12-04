@@ -43,9 +43,10 @@ object HushCastAnalyze {
         val appContext = context.applicationContext
         // The worker is used only when it's switched on and has an address (same rule everywhere).
         if (HushCastPrefs.isWorkerActive(appContext)) {
-            AutoMuteDatabase.getInstance(appContext).dao().upsertStatus(
-                EpisodeAnalysisStatusEntity(
-                    episodeId = episodeId,
+            val dao = AutoMuteDatabase.getInstance(appContext).dao()
+            val existing = dao.getStatus(episodeId)
+            dao.upsertStatus(
+                (existing ?: EpisodeAnalysisStatusEntity(episodeId = episodeId)).copy(
                     badge = ReadinessBadge.ANALYZING.name,
                     progressPercent = 0,
                     stageLabel = "Queued…"
@@ -71,9 +72,10 @@ object HushCastAnalyze {
         val waitingForCharger = HushCastPrefs.isAnalyzeOnlyWhileCharging(appContext) && !isCharging(appContext)
         if (!waitingForCharger) {
             // Only claim "Analyzing" when the work can actually start now.
-            AutoMuteDatabase.getInstance(appContext).dao().upsertStatus(
-                EpisodeAnalysisStatusEntity(
-                    episodeId = episodeId,
+            val dao = AutoMuteDatabase.getInstance(appContext).dao()
+            val existing = dao.getStatus(episodeId)
+            dao.upsertStatus(
+                (existing ?: EpisodeAnalysisStatusEntity(episodeId = episodeId)).copy(
                     badge = ReadinessBadge.ANALYZING.name,
                     progressPercent = 0,
                     stageLabel = "Starting analysis…"
