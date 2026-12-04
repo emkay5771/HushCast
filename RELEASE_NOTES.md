@@ -1,3 +1,10 @@
+# HushPod v1.0.6
+
+## Fixes
+- **Preserve processed state on cancelled reprocess**: Fixed a bug where cancelling a failed or in-progress reprocess reset an already-processed episode back to `NOT_PROCESSED` instead of restoring its existing `READY` transcript and analysis.
+
+---
+
 # HushPod v1.0.5
 
 ## Improvements
